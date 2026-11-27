@@ -110,7 +110,14 @@ def _codex_quota_sources(base_home: str) -> tuple:
         if sig is not None:
             sources.append((path, sig))
     sources.sort(key=lambda item: (item[1][0], item[0]), reverse=True)
-    return tuple(sources[:10])
+    sources = sources[:10]
+    # Rollouts record the limits before a request's own cost; this file, when something keeps it (one
+    # `account/rateLimits/read` to `codex app-server`), holds the account's current reading
+    live = os.path.join(base_home, ".codex", "mixhub-ratelimits.json")
+    sig = _quota_file_signature(live)
+    if sig is not None:
+        sources.insert(0, (live, sig))
+    return tuple(sources)
 
 
 def _prefer_quota_observation(candidate: tuple, best: tuple | None) -> bool:
@@ -500,7 +507,7 @@ def get_cli_quota_metrics(
             best_pri: tuple[float, float, float] | None = None
             best_sec: tuple[float, float, float] | None = None
             latest_limit_err_ts = 0.0
-            for p in files[:10]:
+            for p in files[:11]:
                 try:
                     f_mtime = os.path.getmtime(p)
                     sz = os.path.getsize(p)

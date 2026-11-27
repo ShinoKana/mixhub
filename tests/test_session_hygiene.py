@@ -354,3 +354,30 @@ def test_codex_turn_ended_by_a_usage_limit_is_not_still_running():
     assert "usage limit" in got[-1]["text"]
     # Without the error event the model still owes a reply
     assert classify_tail_entries(list(entries(rows[:3], "codex")), "codex") == "ball_in_model"
+
+
+def test_codex_live_account_limits_file_beats_lagging_rollouts(tmp_path, monkeypatch):
+    """Rollouts record the limits before a request's own cost (55% at the last run) while the account already read
+    100%. A `codex-quota.json` read from `codex app-server` (`account/rateLimits/read`) is newer and wins."""
+    import json as _json
+    import time as _time
+    from mixhub.tui import quota as q
+
+    home = tmp_path
+    reset = _time.time() + 3600
+    d = home / ".codex" / "sessions" / "2026" / "11" / "27"
+    d.mkdir(parents=True)
+    old = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(_time.time() - 1200))
+    (d / "rollout-x.jsonl").write_text(_json.dumps({"timestamp": old, "type": "event_msg", "payload": {
+        "type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 55.0, "window_minutes": 300, "resets_at": reset},
+            "secondary": {"used_percent": 16.0, "window_minutes": 10080, "resets_at": reset + 86400}}}}) + "\n")
+    live = home / ".codex" / "mixhub-ratelimits.json"
+    live.write_text(_json.dumps({"timestamp": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()), "rate_limits": {
+        "primary": {"used_percent": 100, "window_minutes": 300, "resets_at": reset},
+        "secondary": {"used_percent": 24, "window_minutes": 10080, "resets_at": reset + 86400}}}))
+    monkeypatch.setenv("MIXHUB_STATUSLINE_JSON", str(tmp_path / "none.json"))
+    q._QUOTA_SUMMARY_CACHE.clear()
+    cx = {m["key"]: m for m in q.get_cli_quota_metrics(home_dir=str(home))}["cx"]
+    assert cx["rem_5h"] == 0
+    assert cx["rem_wk"] == 76
