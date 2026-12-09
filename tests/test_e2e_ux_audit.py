@@ -1984,6 +1984,23 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
         with patch("tui.subprocess.run", return_value=tui.subprocess.CompletedProcess([], 0, stdout=raw)):
             self.assertEqual(tui._inspect_new_hubpool_window_draft("w-agy-new-1"), "帮我看一下 voicebank 的进度")
 
+    def test_empty_sidebar_tells_a_new_user_how_to_start(self):
+        """First run with no sessions: the sidebar was a blank column under `New session`."""
+        app = self._make_tui(height=30, width=32, sidebar_only=True)
+        with patch("tui.curses.color_pair", side_effect=lambda p: p << 8), \
+             patch("tui.curses.curs_set", create=True), patch("tui.curses.doupdate", create=True):
+            app.sessions = []
+            app.stdscr.addstr.reset_mock()
+            app.draw()
+            text = " ".join(str(c.args[2]) for c in app.stdscr.addstr.call_args_list if len(c.args) >= 3)
+            self.assertIn("No sessions yet", text)
+            app.sessions = [{"tool": "claude", "id": "s1", "title": "x", "isLive": True, "agentState": "done_idle",
+                             "updatedAt": time.time()}]
+            app.stdscr.addstr.reset_mock()
+            app.draw()
+            text = " ".join(str(c.args[2]) for c in app.stdscr.addstr.call_args_list if len(c.args) >= 3)
+            self.assertNotIn("No sessions yet", text)
+
     def test_antigravity_claude_model_quota_is_not_claude_code_quota(self):
         # AGY's `3p-*` buckets are Antigravity's own allowance for Claude models inside agy, not the Claude Code plan.
         fut = time.time() + 7200

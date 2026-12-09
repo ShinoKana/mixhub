@@ -347,6 +347,15 @@ class DrawMixin:
                 except curses.error:
                     pass
 
+            if not self.sessions and not getattr(self, "query", "") and list_h >= 6:
+                # First run: say how a session gets here instead of leaving a blank column
+                for k, ln in enumerate(("No sessions yet.", "", "Start one with New session,", "or run claude, codex, agy or",
+                                        "opencode in any terminal:", "it shows up here.")):
+                    try:
+                        self.stdscr.addstr(list_top + 1 + k, 2, disp_trunc(ln, max(4, left_w - 3)), curses.color_pair(P_DIM))
+                    except curses.error:
+                        pass
+
             for i in range(list_h):
                 r_idx = self.list_scroll + i
                 if r_idx >= len(drows):

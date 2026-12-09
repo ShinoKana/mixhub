@@ -37,19 +37,19 @@ What it doesn't do: it doesn't create worktrees or touch git, doesn't patch the 
 
 ## Similar tools
 
-| | Other agents | Runs in | Status | Outside sessions |
-| :--- | :--- | :--- | :--- | :--- |
-| MixHub | Codex, Gemini, OpenCode | tmux | session files | listed |
-| [Agent View](https://code.claude.com/docs/en/agent-view) | none | `claude` CLI | yes | after `/bg` |
-| [cmux](https://github.com/manaflow-ai/cmux) | Codex, Gemini, OpenCode, … | macOS app | hooks / OSC | – |
-| [claude-squad](https://github.com/smtg-ai/claude-squad) | Codex, Gemini, Aider | tmux | – | no |
-| [ccmanager](https://github.com/kbwo/ccmanager) | Codex, Gemini, OpenCode, … | any terminal | yes | – |
-| [agent-deck](https://github.com/asheshgoplani/agent-deck) | Codex, Gemini, OpenCode, … | tmux | yes | no |
-| [tmux-agent-status](https://github.com/samleeney/tmux-agent-status) | Codex, Devin | your tmux | hooks | if in tmux |
+| | Other agents | Runs in | Status | Outside sessions | Quota |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| MixHub | Codex, Gemini, OpenCode | tmux | session files | listed | Claude, Codex, Gemini |
+| [Agent View](https://code.claude.com/docs/en/agent-view) | none | `claude` CLI | yes | after `/bg` | – |
+| [agent-deck](https://github.com/asheshgoplani/agent-deck) | Codex, Gemini, OpenCode, … | tmux | yes | tmux sessions can be imported | Claude |
+| [agent-of-empires](https://github.com/agent-of-empires/agent-of-empires) | several | tmux | yes | no | – |
+| [cmux](https://github.com/manaflow-ai/cmux) | Codex, Gemini, OpenCode, … | macOS app | hooks / OSC | – | – |
+| [claude-squad](https://github.com/smtg-ai/claude-squad) | Codex, Gemini, Aider | tmux | – | no | – |
+| [ccmanager](https://github.com/kbwo/ccmanager) | Codex, Gemini, OpenCode, … | any terminal | yes | no | – |
 
 – means the project's docs don't say.
 
-If you only use Claude Code, Agent View is built in. If you want a git worktree per task, claude-squad and ccmanager make one for you (agent-deck optionally); MixHub doesn't touch git.
+MixHub's difference is the combination: sessions from several vendors, including ones started in other terminals, with each vendor's quota in one place. If you only use Claude Code, Agent View is built in. If you want a git worktree per task, claude-squad and ccmanager make one for you (agent-deck optionally); MixHub doesn't touch git.
 
 ## Install
 
@@ -123,6 +123,8 @@ Without it the footer estimates Claude's quota from transcripts.
 **OpenCode tabs.** OpenCode keeps several sessions in one process. MixHub follows the tab you are on: the window is renamed to that session, and other tabs show a preview and open in their own window when resumed.
 
 **Attention.** When a session finishes a turn or starts waiting while you are elsewhere, MixHub rings the outer terminal once, so Terminal.app shows a Dock badge and a counter in the window title.
+
+**Leaving.** Close the terminal window or tab. Agents keep running in MixHub's background tmux server, and `mixhub` in any terminal brings the workspace back. `mixhub stop` stops the web daemon. To end an agent, `/exit` in it as usual; MixHub never stops an agent you started elsewhere.
 
 **Crash recovery.** `mixhub shell-hook` prints a zsh snippet for `~/.zshrc`. If Terminal restores the window MixHub was in after a crash or forced quit, the snippet reattaches it.
 
