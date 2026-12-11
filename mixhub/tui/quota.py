@@ -100,6 +100,9 @@ def _quota_file_signature(path: str) -> tuple | None:
     return st.st_mtime_ns, st.st_size, st.st_dev, st.st_ino
 
 
+from mixhub.providers.quota import CLAUDE_NEWER_OBS_SEC
+
+
 def _codex_quota_sources(base_home: str) -> tuple:
     import glob as _glob
 
@@ -350,8 +353,11 @@ def get_cli_quota_metrics(
             q_obs = _parse_quota_ts(b_dict.get("observed_at")) or obs_by_key.get(b_key, 0.0)
             if cached_reset is not None and q_reset is not None:
                 if abs(cached_reset - q_reset) < 600:
-                    # Usage cannot decrease within one window, even if the lower-used
-                    # cache has a newer mtime/fetchedAtMs. Keep the winning value's metadata.
+                    # Within one window the higher usage wins (readings drift a few points), unless one is clearly
+                    # newer and far apart: a usage reset lowers it mid-window and a days-old cache would hide that
+                    if (q_obs and cc_obs and abs(q_obs - cc_obs) > CLAUDE_NEWER_OBS_SEC
+                            and q_rem is not None and cc_rem is not None and abs(q_rem - cc_rem) >= 10):
+                        return bucket if q_obs > cc_obs else cached
                     if q_rem != cc_rem:
                         return bucket if q_rem < cc_rem else cached
                 else:

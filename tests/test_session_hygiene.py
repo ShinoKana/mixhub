@@ -381,3 +381,25 @@ def test_codex_live_account_limits_file_beats_lagging_rollouts(tmp_path, monkeyp
     cx = {m["key"]: m for m in q.get_cli_quota_metrics(home_dir=str(home))}["cx"]
     assert cx["rem_5h"] == 0
     assert cx["rem_wk"] == 76
+
+
+def test_a_newer_status_line_reading_beats_a_days_old_claude_json_cache(tmp_path, monkeypatch):
+    """12-11: the status line said 3% of the week used (14:58), `.claude.json`'s cache from 12-09 said 41% for the
+    same week; the footer kept 41% because usage "cannot go down" within a window."""
+    import json as _json
+    import time as _time
+    from mixhub.tui import quota as q
+
+    now = _time.time()
+    reset = now + 4 * 86400
+    (tmp_path / ".claude.json").write_text(_json.dumps({"cachedUsageUtilization": {
+        "fetchedAtMs": int((now - 2 * 86400) * 1000),
+        "utilization": {"five_hour": None, "seven_day": {
+            "utilization": 41, "resets_at": _time.strftime("%Y-%m-%dT%H:%M:%S+00:00", _time.gmtime(reset))}}}}))
+    sl = tmp_path / "sl.json"
+    sl.write_text(_json.dumps({"quota": {"claude-weekly": {
+        "remaining_fraction": 0.97, "reset_time": reset, "observed_at": now - 60, "started": True}}}))
+    monkeypatch.setenv("MIXHUB_STATUSLINE_JSON", str(sl))
+    q._QUOTA_SUMMARY_CACHE.clear()
+    cc = {m["key"]: m for m in q.get_cli_quota_metrics(home_dir=str(tmp_path))}["cc"]
+    assert cc["rem_wk"] == 97
