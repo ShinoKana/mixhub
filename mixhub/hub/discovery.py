@@ -1172,7 +1172,21 @@ class DiscoveryMixin:
                 return open_windows_box[0]
 
             wset_removed = []
+            try:  # `mixhub move` locks: this machine's copy was handed to another machine (or is arriving)
+                moved_ids = {n[:-5] for n in os.listdir(os.path.join(self.root, "data", "moved")) if n.endswith(".json")}
+            except OSError:
+                moved_ids = set()
             for key, s in sessions.items():
+                if s["id"] in moved_ids and not s.get("processes"):
+                    # It runs (or sleeps) on the other machine: it is not part of this machine's Active
+                    s["isLive"] = False
+                    s["inWorkingSet"] = False
+                    if key in wset or s["id"] in wset:
+                        wset.discard(key)
+                        wset.discard(s["id"])
+                        wset_dirty = True
+                        wset_removed.append((key, "moved to another machine"))
+                    continue
                 if (
                     s.get("isTemp")
                     or s.get("synthetic")

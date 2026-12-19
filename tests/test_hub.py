@@ -361,6 +361,26 @@ class HubTest(unittest.TestCase):
         self.hub.scanned = 0
         self.assertTrue(next(s for s in self.listed() if s["id"] == C)["inWorkingSet"])
 
+    def test_a_session_moved_to_another_machine_leaves_active_here(self):
+        # It ran here, then `mixhub move` handed it over: it is not running here, so it must not sit in Active
+        key = "claude:" + C
+        self.hub._save_working_set({key})
+        self.hub.scanned = 0
+        self.assertTrue(next(s for s in self.listed() if s["id"] == C)["inWorkingSet"])
+        moved = Path(self.hub.root) / "data" / "moved"
+        moved.mkdir(parents=True, exist_ok=True)
+        (moved / f"{C}.json").write_text(json.dumps({"to": "other", "at": time.time(), "role": "source"}))
+        self.hub.scanned = 0
+        s = next(s for s in self.listed() if s["id"] == C)
+        self.assertFalse(s["inWorkingSet"])
+        self.assertFalse(s["isLive"])
+        self.assertNotIn(key, self.hub.working_set())
+        # Brought back (lock removed) and opened again: it is a normal session here once more
+        (moved / f"{C}.json").unlink()
+        self.hub._save_working_set({key})
+        self.hub.scanned = 0
+        self.assertTrue(next(s for s in self.listed() if s["id"] == C)["inWorkingSet"])
+
     def test_move_to_recent_action_drops_an_active_session(self):
         self.hub._save_working_set({"claude:" + C})
         self.hub.scanned = 0
