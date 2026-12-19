@@ -472,6 +472,7 @@ class HubTest(unittest.TestCase):
     def live_claude(self, pid=123, status="idle", **extra):
         self.write_json(self.home / (".claude/sessions/" + str(pid) + ".json"), {"pid": pid, "sessionId": C, "cwd": "/workspace", "status": status})
         self.hub.processes = lambda: [self.process("claude", pid, **extra)]
+        self.hub._last_proc_table = {pid: {"pid": pid, "ppid": 1, "tty": "ttys013", "args": "claude --resume " + C}}
         self.hub.scanned = 0
 
     def test_process_parser_filters_helpers_background_and_exec(self):
@@ -554,7 +555,14 @@ class HubTest(unittest.TestCase):
         self.assertEqual(result["tty"], "ttys013")
         with self.assertRaises(ValueError): self.hub.action("claude", C, "focus", {"dry_run": True})
 
+    def allow_sleep(self):
+        """These tests cover the signalling mechanics; the safety checks have their own tests (test_hibernate_safety)."""
+        p = patch.object(self.hub, "sleep_blockers", return_value=[])
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_hibernate_dry_run_has_no_side_effects(self):
+        self.allow_sleep()
         self.live_claude(**self.RESIDENT)
         with patch("server.os.kill") as kill:
             result = self.hub.action("claude", C, "hibernate", {"dry_run": True})
@@ -563,6 +571,7 @@ class HubTest(unittest.TestCase):
         self.assertEqual(result["state"]["lastPid"], 123)
 
     def test_hibernate_signals_only_disposable_process_and_persists(self):
+        self.allow_sleep()
         # The guard only signals what looks like an agent CLI (covered in test_proc_guard); a Python stand-in is not.
         agent = patch("mixhub.proc.guard.is_recognized_agent_command", return_value=True)
         agent.start()
@@ -587,13 +596,18 @@ class HubTest(unittest.TestCase):
             if process.poll() is None: process.terminate(); process.wait()
 
     def test_hibernate_fallback_sigint(self):
+        self.allow_sleep()
         self.live_claude(**self.RESIDENT)
         with patch("server.os.kill") as kill, patch("server.time.sleep"), patch("server.time.monotonic", side_effect=range(10000)), \
+                patch("mixhub.hub.lifecycle.verify_process_identity", return_value=True), \
                 patch("mixhub.hub.lifecycle.safe_kill_process", lambda ident, sig, kill_fn: kill_fn(ident.pid, sig) or True):
             result = self.hub.action("claude", C, "hibernate", {})
         self.assertEqual(kill.call_args_list[0].args, (123, signal.SIGTERM))
         self.assertEqual(kill.call_args_list[-1].args, (123, signal.SIGINT))
         self.assertEqual(result["pendingPids"], [123])
+        # A process that will not exit is not recorded as asleep.
+        self.assertFalse(result["ok"])
+        self.assertFalse(Path(self.hub.state_path).exists())
 
     def test_idle_batch_uses_only_explicit_idle(self):
         self.live_claude(status="working", **self.RESIDENT)
@@ -613,11 +627,14 @@ class HubTest(unittest.TestCase):
         guarded.assert_not_called()
 
     def test_hibernate_never_signals_a_process_it_cannot_identify(self):
+        self.allow_sleep()
         self.live_claude(resident=True)
         with patch("server.os.kill") as kill, patch("server.time.sleep"), patch("server.time.monotonic", side_effect=range(10000)):
             result = self.hub.action("claude", C, "hibernate", {})
         kill.assert_not_called()
-        self.assertEqual(result["pendingPids"], [123])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "identity_changed")
+        self.assertFalse(Path(self.hub.state_path).exists())
 
     def test_metadata_persists_atomic_updates_and_rejects_invalid(self):
         threads = [threading.Thread(target=self.hub.save, args=("claude:" + C, update)) for update in ({"title": "renamed"}, {"pinned": True})]
@@ -1872,9 +1889,12 @@ class HubTest(unittest.TestCase):
             return MagicMock()
 
         with patch.object(send_mod.subprocess, "run", fake_run), patch.object(send_mod.subprocess, "Popen", fake_popen):
-            # A dormant Codex session is resumed headless, with the attached file paths in the prompt
+            # A dormant Codex session is refused by default; only an explicit opt-in resumes it headless
             self.make_codex()
-            res = self.hub.action("codex", X, "send", {"text": "Inspect this screenshot", "attachments": ["/tmp/170.jpg"]})
+            refused = self.hub.action("codex", X, "send", {"text": "Inspect this screenshot"})
+            self.assertFalse(refused["ok"])
+            self.assertEqual(popened, [])
+            res = self.hub.action("codex", X, "send", {"text": "Inspect this screenshot", "attachments": ["/tmp/170.jpg"], "allow_headless_exec": True})
             self.assertEqual(res["delivery_mode"], "headless_resume")
             self.assertIn("/tmp/170.jpg", res["prompt"])
             self.assertEqual(popened[-1][0][:4], ["codex", "exec", "resume", X])
@@ -1898,6 +1918,49 @@ class HubTest(unittest.TestCase):
                 ["tmux", "-L", "hubpool", "send-keys", "-t", "hub:0.1", "Enter"],
             ])
             self.assertEqual(len(popened), 1)
+
+    def test_send_never_falls_back_to_headless_without_a_verified_pane(self):
+        import mixhub.hub.send as send_mod
+        popened = []
+        for tool in ("codex", "agy", "opencode", "mystery"):
+            session = {"tool": tool, "id": "sid-1", "cwd": "/tmp", "processes": []}
+            for kwargs in ({}, {"allow_headless_exec": False}):
+                res = send_mod.send_to_session(
+                    session, "hi", tmux_lister=lambda: [], headless_runner=lambda c, d: popened.append(c), **kwargs)
+                self.assertFalse(res["ok"], tool)
+                self.assertNotIn("command", res)
+        self.assertEqual(popened, [])
+        # explicit opt-in never produces an agy command for an unknown tool
+        res = send_mod.send_to_session({"tool": "opencode", "id": "s", "processes": []}, "hi",
+                                       allow_headless_exec=True, tmux_lister=lambda: [],
+                                       headless_runner=lambda c, d: popened.append(c))
+        self.assertFalse(res["ok"])
+        self.assertEqual(popened, [])
+        with self.assertRaises(ValueError):
+            send_mod.headless_resume_command("opencode", "s", "p")
+
+    def test_send_tmux_failure_skips_enter_and_reports_failure(self):
+        import mixhub.hub.send as send_mod
+        session = {"tool": "claude", "id": "sid-1", "processes": [{"tty": "/dev/ttys013"}]}
+        calls = []
+
+        def failing(argv):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 1, "", "no such pane")
+
+        res = send_mod.send_to_session(session, "hi", tmux_lister=lambda: [("%1", "/dev/ttys013")], tmux_runner=failing)
+        self.assertFalse(res["ok"])
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("Enter", calls[0])
+
+        calls.clear()
+
+        def enter_fails(argv):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 1 if argv[-1] == "Enter" else 0, "", "")
+
+        res = send_mod.send_to_session(session, "hi", tmux_lister=lambda: [("%1", "/dev/ttys013")], tmux_runner=enter_fails)
+        self.assertFalse(res["ok"])
 
     def test_send_route_reaches_the_hub_action(self):
         httpd = server.http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)

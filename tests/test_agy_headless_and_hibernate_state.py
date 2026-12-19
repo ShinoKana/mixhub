@@ -214,17 +214,25 @@ class AgyHeadlessAndHibernateStateTest(unittest.TestCase):
         key = "agy:" + A
         seen_at_kill = {}
 
+        marker = Path(self.hub.root) / "data" / "hibernating" / A
+
         def fake_kill(ident, sig, kill_fn):
-            seen_at_kill["state"] = json.loads(Path(self.hub.state_path).read_text())["sessions"][key]
+            # The on-exit marker is what keeps the session in Active; it must exist before the CLI is signalled.
+            seen_at_kill["marker"] = marker.exists()
             return False
 
-        with patch("mixhub.hub.lifecycle.safe_kill_process", fake_kill), patch("server.subprocess.run"):
+        with patch("mixhub.hub.lifecycle.safe_kill_process", fake_kill), patch("server.subprocess.run"), \
+                patch("mixhub.hub.lifecycle.verify_process_identity", return_value=True):
             self.hub.hibernate(self._session(), self._procs(), dry=False, keep_working_set=True)
-        self.assertTrue(seen_at_kill["state"]["hibernatedByHub"])
-        self.assertIn("hibernatedAt", seen_at_kill["state"])
+        self.assertTrue(seen_at_kill["marker"])
+        state = json.loads(Path(self.hub.state_path).read_text())["sessions"][key]
+        self.assertTrue(state["hibernatedByHub"])
+        self.assertIn("hibernatedAt", state)
 
     def test_user_hibernate_and_close_session_mark_not_by_hub(self):
-        with patch("server.os.kill", side_effect=ProcessLookupError), patch("server.subprocess.run"):
+        with patch("server.os.kill", side_effect=ProcessLookupError), patch("server.subprocess.run"), \
+                patch("mixhub.hub.lifecycle.verify_process_identity", return_value=True), \
+                patch("mixhub.hub.lifecycle.safe_kill_process", return_value=False):
             self.hub.hibernate(self._session(), self._procs(), dry=False, keep_working_set=False)
         state = json.loads(Path(self.hub.state_path).read_text())["sessions"]["agy:" + A]
         self.assertFalse(state["hibernatedByHub"])

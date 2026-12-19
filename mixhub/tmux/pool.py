@@ -123,28 +123,6 @@ def find_hubpool_window_for_session(session_id: str, allow_probe: bool = True) -
     return None
 
 
-def _unlink_stale_codex_lock_file(s: dict | None, home_dir: str | None = None) -> bool:
-    """
-    Unlink `~/.codex/thread-writer-locks/<id>.lock` before spawning `codex --no-daemon resume <id>`
-    in `hubpool`. Because `codex` uses `flock()` on the lock path, unlinking detaches any stale FD lock
-    held by background `codex app-server --managed-daemon` without terminating the daemon, allowing
-    `codex resume <id>` to create a fresh `.lock` inode and open cleanly without
-    `This conversation is open in another app`.
-    """
-    if not s or s.get("tool") != "codex" or not s.get("id"):
-        return False
-    sid = str(s["id"])
-    base_home = home_dir or os.path.expanduser("~")
-    lock_path = os.path.join(base_home, ".codex", "thread-writer-locks", f"{sid}.lock")
-    try:
-        os.unlink(lock_path)
-        return True
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return False
-
-
 def _hubpool_window_id(pool_sess: str, wname: str, env: dict) -> str | None:
     """The id (`@N`) of the first window named `wname`. Selecting by name fails once two windows share it, and that
     failure must not read as "no window", or each later activation would start one more copy of the session."""
@@ -281,7 +259,6 @@ def activate_session_in_hubpool(
         ensure_workspace_trusted(cwd, home_dir=home_dir)
     except Exception:
         pass
-    unlinked_lock = _unlink_stale_codex_lock_file(s, home_dir=home_dir)
     cmd_argv = interactive_resume_cmd(s)
     inner_cmd = " ".join(shlex.quote(x) for x in cmd_argv)
     shell_cmd = _commands._build_hubpool_cli_wrapper_cmd(s.get("tool", ""), s["id"], wname, cwd, inner_cmd)
@@ -327,7 +304,6 @@ def activate_session_in_hubpool(
         wname=wname,
         reused_window=False,
         force_takeover=bool(force_takeover),
-        unlinked_codex_lock=bool(unlinked_lock),
     )
     if focus_outer:
         _outer.focus_outer_right_pane(outer)

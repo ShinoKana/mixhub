@@ -903,7 +903,7 @@ $('hibernate-idle').addEventListener('click', async () => {
   try {
     const idle = state.sessions.flatMap(s => s.processes.filter(p => p.status === 'idle'));
     if (!idle.length || !await confirmSleep(t('web.sleep_idle.title'), t('web.sleep_idle.text', {n: idle.length, mb: Math.round(idle.reduce((n, p) => n + p.rss_mb, 0))}))) return;
-    $('hibernate-idle').disabled = true; const result = await api('/api/hibernate-idle', {}); notify(t('web.sleep_idle.done', {n: result.results.length})); await refresh();
+    $('hibernate-idle').disabled = true; const result = await api('/api/hibernate-idle', {}); const slept = result.results.filter(r => r.ok !== false), refused = result.results.find(r => r.ok === false); notify(refused && !slept.length ? refused.error : t('web.sleep_idle.done', {n: slept.length}), !!refused && !slept.length); await refresh();
   } catch (error) {failed(error); $('hibernate-idle').disabled = false;}
 });
 document.addEventListener('keydown', event => {if (event.metaKey || event.ctrlKey) {if (event.key.toLowerCase() === 'b') {event.preventDefault(); toggleSidebar();} if (event.key.toLowerCase() === 'k') {event.preventDefault(); toggleSidebar(false); $('global-search').focus();}}});

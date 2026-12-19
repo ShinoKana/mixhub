@@ -51,7 +51,13 @@ def headless_resume_command(tool: str, session_id: str, prompt: str) -> list[str
         return ["claude", "--resume", session_id, "-p", prompt]
     if tool == "codex":
         return ["codex", "exec", "resume", session_id, prompt]
-    return ["agy", "-p", prompt, "--conversation", session_id]
+    if tool == "agy":
+        return ["agy", "-p", prompt, "--conversation", session_id]
+    raise ValueError(f"no headless resume for unknown tool {tool!r}")
+
+
+def _tmux_failure(skey: str, pane_target: str, message: str) -> dict:
+    return {"ok": False, "delivery_mode": "tmux_pane", "session_key": skey, "pane_target": pane_target, "message": message}
 
 
 def send_to_session(
@@ -60,7 +66,7 @@ def send_to_session(
     attachments: list[str] | None = None,
     *,
     home: str = "",
-    allow_headless_exec: bool = True,
+    allow_headless_exec: bool = False,
     dry_run: bool = False,
     tmux_runner=None,
     headless_runner=None,
@@ -69,8 +75,8 @@ def send_to_session(
     """
     Deliver `text` (plus local file paths in `attachments`, listed for the agent to read) to `session`:
       1. if the session runs in a controlled tmux pane, type it there (`delivery_mode="tmux_pane"`);
-      2. otherwise resume it headless (`claude --resume <id> -p`, `codex exec resume`, `agy -p --conversation`;
-         `delivery_mode="headless_resume"`). A dormant Claude session is only resumed with `allow_headless_exec`.
+      2. otherwise refuse. Background resume (`claude --resume <id> -p`, `codex exec resume`, `agy -p --conversation`;
+         `delivery_mode="headless_resume"`) happens only with an explicit `allow_headless_exec=True`, for known tools.
     """
     resolved_tool = session["tool"]
     resolved_id = session["id"]
@@ -96,8 +102,14 @@ def send_to_session(
             runner = tmux_runner or (
                 lambda argv: subprocess.run(argv, capture_output=True, text=True, timeout=3)
             )
-            runner(cmd_literal)
-            runner(cmd_enter)
+            for argv in (cmd_literal, cmd_enter):
+                try:
+                    res = runner(argv)
+                except Exception as exc:
+                    return _tmux_failure(skey, pane_target, f"tmux send-keys failed: {exc}")
+                if getattr(res, "returncode", 0) not in (0, None):
+                    err = str(getattr(res, "stderr", "") or "").strip()
+                    return _tmux_failure(skey, pane_target, "tmux send-keys failed" + (f": {err}" if err else ""))
         return {
             "ok": True,
             "delivery_mode": "tmux_pane",
@@ -108,13 +120,13 @@ def send_to_session(
             "commands": [cmd_literal, cmd_enter],
         }
 
-    if not allow_headless_exec and resolved_tool == "claude":
+    if not allow_headless_exec or resolved_tool not in ("claude", "codex", "agy"):
         return {
             "ok": False,
             "tos_guard_blocked": True,
             "session_key": skey,
             "message": (
-                "Session is dormant (not in a live tmux pane). Background `claude -p` polling is "
+                "Session is dormant (not in a live tmux pane). Background resume is "
                 "disabled by default; pass allow_headless_exec=True to allow it."
             ),
         }

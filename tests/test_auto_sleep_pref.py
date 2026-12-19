@@ -43,7 +43,7 @@ class AutoSleepPreferenceTest(unittest.TestCase):
                 "updatedAt": time.time() - idle_hours * 3600}
         with patch.object(self.hub, "discover", return_value={"claude:" + A: sess}), \
              patch.object(server.Hub, "get_system_resource_metrics", return_value={"sysMemoryPressureLevel": pressure}), \
-             patch.object(self.hub, "sleep_blockers", return_value=[]), \
+             patch.object(self.hub, "hibernate_refusal", return_value=None), \
              patch.object(self.hub, "hibernate", return_value={"ok": True}) as hib:
             self.hub._last_proc_table = {}
             self.hub.processes = lambda: []
@@ -74,7 +74,7 @@ class AutoSleepPreferenceTest(unittest.TestCase):
                 "tool": "claude", "id": A, "cwd": "/w", "resident": True, "agentState": "done_idle",
                 "processes": [{"pid": 1, "tty": "ttys001", "resident": True}],
                 "updatedAt": time.time() - sess_hours * 3600}}), \
-             patch.object(self.hub, "sleep_blockers", return_value=[]), \
+             patch.object(self.hub, "hibernate_refusal", return_value=None), \
              patch.object(self.hub, "hibernate", return_value={"ok": True}) as hib:
             self.hub._last_proc_table = {}
             self.hub.processes = lambda: []

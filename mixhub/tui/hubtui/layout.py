@@ -162,7 +162,7 @@ class PaneLayoutMixin:
         `self._preview_focus_idx` points to a valid enabled pill. Resets to the default primary pill
         when `(session_id, pmode, can_move)` changes:
           - Mode C (`pmode == "C"`): `[("Resume", "move_here", can_move), ("Go to Tab", "goto_tab", True)]`
-            Default focus: index 0 (`Resume`) when `can_move` is True, else index 1 (`Go to Tab`).
+            Default focus: index 1 (`Go to Tab`); `Resume` (stops the original) is never the default.
           - Mode B (`pmode == "B"`): `[("Resume", "resume", True)]`
             Default focus: index 0 (`Resume`).
         `Relay` is intentionally omitted from the preview bottom bar (`--reader`); `⇄ Relay` lives on
@@ -178,7 +178,7 @@ class PaneLayoutMixin:
                 (LBL_RESUME, "move_here", bool(can_move)),
                 (LBL_GOTO, "goto_tab", True),
             ]
-            default_idx = 0 if can_move else 1
+            default_idx = 1  # never default to the takeover action
         sid = str((s or {}).get("id") or "")
         anchor = (sid, pmode, bool(can_move))
         cur_idx = getattr(self, "_preview_focus_idx", None)

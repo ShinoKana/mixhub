@@ -187,6 +187,9 @@ class ActionsMixin:
                 raise ValueError("Session has no matching live terminal process")
             if action == "focus":
                 return self.focus(processes[0], dry)
+            reason = self.hibernate_refusal(s, processes)
+            if reason:
+                return self._refusal(reason, dry)
             return self.hibernate(s, processes, dry, keep_working_set=bool(body.get("keep_working_set", False)))
         if action == "move_to_recent":
             return self.close_session(tool, sid, dry_run=dry)
@@ -208,6 +211,6 @@ class ActionsMixin:
             text,
             attachments,
             home=self.home,
-            allow_headless_exec=bool(body.get("allow_headless_exec", True)),
+            allow_headless_exec=bool(body.get("allow_headless_exec", False)),
             dry_run=dry_run,
         )

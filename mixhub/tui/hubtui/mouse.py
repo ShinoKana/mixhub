@@ -443,7 +443,7 @@ class MouseMixin:
                                     self.focus_external_session(target_s)
                                 else:
                                     _pool.activate_session_in_hubpool(
-                                        target_s, current_outer_session_name(), force_takeover=True, app=self
+                                        target_s, current_outer_session_name(), force_takeover=False, app=self
                                     )
                             elif is_res:
                                 _pool.activate_session_in_hubpool(

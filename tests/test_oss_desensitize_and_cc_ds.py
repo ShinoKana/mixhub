@@ -293,7 +293,7 @@ class OpenSourceDesensitizeAndCCDSTests(unittest.TestCase):
         self.assertTrue(res_allowed["ok"])
         self.assertTrue(res_allowed["trusted"])
 
-        # 3. Subdirectory of an already-trusted CLI workspace is also trusted
+        # 3. Subdirectory of a workspace another CLI trusts is NOT inherited
         nested_sub = allowed_sub / "packages" / "core"
         nested_sub.mkdir(parents=True, exist_ok=True)
         empty_prefs = self.base / "empty_Preferences.json"
@@ -303,8 +303,8 @@ class OpenSourceDesensitizeAndCCDSTests(unittest.TestCase):
             home_dir=str(home),
             preferences_path=str(empty_prefs),
         )
-        self.assertTrue(res_nested["ok"])
-        self.assertTrue(res_nested["trusted"])
+        self.assertFalse(res_nested["trusted"])
+        self.assertEqual(res_nested.get("reason"), "untrusted_root")
 
     def test_detect_claude_subprovider_and_build_cc_ds_launch_cmd(self) -> None:
         # 1. Detect from JSONL file with `message.model = "deepseek-chat"` / `"deepseek-reasoner"`

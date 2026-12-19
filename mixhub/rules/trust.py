@@ -140,8 +140,8 @@ def ensure_workspace_trusted(
       - When `Preferences["trust_all_workspaces"] == True` (opt-in local setup): trusts any
         valid workspace directory inside `home_dir`.
       - When `False` (open-source default): trusts `project_dir` ONLY if it is inside
-        `Preferences.get("trust_roots", [])` or is already a subdirectory of an existing
-        native CLI trusted workspace.
+        `Preferences.get("trust_roots", [])`. Trust is never inherited from another CLI's
+        existing trust list, and Claude's external-include approval flags are never set.
     """
     raw_dir = os.path.abspath(os.path.expanduser(project_dir or "."))
     real_dir = os.path.realpath(raw_dir)
@@ -188,7 +188,7 @@ def ensure_workspace_trusted(
             if trust_roots is not None
             else [str(r) for r in (prefs.get("trust_roots") or []) if str(r).strip()]
         )
-        allowed_roots = cfg_roots + _collect_existing_cli_trusted_roots(home_raw)
+        allowed_roots = cfg_roots  # never inherit trust lists from other CLIs
         if not any(_is_within_root(raw_dir, r) for r in allowed_roots):
             return {
                 "ok": False,
@@ -232,11 +232,7 @@ def ensure_workspace_trusted(
                     entry = {}
                     projects[d] = entry
                     claude_changed = True
-                for flag_key in (
-                    "hasTrustDialogAccepted",
-                    "hasClaudeMdExternalIncludesApproved",
-                    "hasClaudeMdExternalIncludesWarningShown",
-                ):
+                for flag_key in ("hasTrustDialogAccepted",):
                     if entry.get(flag_key) is not True:
                         entry[flag_key] = True
                         claude_changed = True

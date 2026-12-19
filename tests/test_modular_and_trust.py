@@ -111,8 +111,8 @@ class WorkspaceTrustAndNativeTitleTests(unittest.TestCase):
 
         ws_entry = after_claude["projects"][str(self.workspace)]
         self.assertTrue(ws_entry["hasTrustDialogAccepted"])
-        self.assertTrue(ws_entry["hasClaudeMdExternalIncludesApproved"])
-        self.assertTrue(ws_entry["hasClaudeMdExternalIncludesWarningShown"])
+        self.assertNotIn("hasClaudeMdExternalIncludesApproved", ws_entry)
+        self.assertNotIn("hasClaudeMdExternalIncludesWarningShown", ws_entry)
         self.assertEqual(ws_entry["allowedTools"], ["Bash", "Read"])
         self.assertEqual(ws_entry["mcpServers"], {"local": {"command": "node"}})
 
@@ -138,6 +138,57 @@ class WorkspaceTrustAndNativeTitleTests(unittest.TestCase):
         res_second = rules_sync.ensure_workspace_trusted(str(self.workspace), home_dir=str(self.home))
         self.assertTrue(res_second["ok"])
         self.assertEqual(res_second["updated"], [])
+
+    def _snapshot(self, home: Path) -> dict:
+        return {
+            str(p.relative_to(home)): p.read_bytes()
+            for p in sorted(home.rglob("*"))
+            if p.is_file()
+        }
+
+    def test_no_cross_vendor_trust_inheritance_without_opt_in(self) -> None:
+        prefs = self.base / "NoOptIn"
+        prefs.write_text(json.dumps({}), encoding="utf-8")
+        ws = self.home / "x_project"
+        ws.mkdir()
+        (self.home / ".claude.json").write_text(
+            json.dumps({"projects": {str(ws): {"hasTrustDialogAccepted": True}}}), encoding="utf-8"
+        )
+        (self.home / ".codex").mkdir()
+        (self.home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+        before = self._snapshot(self.home)
+        res = rules_sync.ensure_workspace_trusted(
+            str(ws / "sub") if (ws / "sub").mkdir() is None else "",
+            home_dir=str(self.home),
+            preferences_path=str(prefs),
+        )
+        self.assertFalse(res["trusted"])
+        res = rules_sync.ensure_workspace_trusted(
+            str(ws), home_dir=str(self.home), preferences_path=str(prefs)
+        )
+        self.assertFalse(res["trusted"])
+        self.assertEqual(self._snapshot(self.home), before)
+
+    def test_trust_roots_writes_only_hasTrustDialogAccepted_for_scope(self) -> None:
+        prefs = self.base / "RootsOnly"
+        ws = self.home / "x_project"
+        other = self.home / "other_project"
+        ws.mkdir()
+        other.mkdir()
+        prefs.write_text(json.dumps({"trust_roots": [str(ws)]}), encoding="utf-8")
+        res_other = rules_sync.ensure_workspace_trusted(
+            str(other), home_dir=str(self.home), preferences_path=str(prefs)
+        )
+        self.assertFalse(res_other["trusted"])
+        res = rules_sync.ensure_workspace_trusted(
+            str(ws), home_dir=str(self.home), preferences_path=str(prefs)
+        )
+        self.assertTrue(res["trusted"])
+        claude = json.loads((self.home / ".claude.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(claude["projects"]), {str(ws), os.path.realpath(str(ws))})
+        for entry in claude["projects"].values():
+            self.assertEqual(entry, {"hasTrustDialogAccepted": True})
+        self.assertNotIn(str(other), (self.home / ".codex" / "config.toml").read_text(encoding="utf-8"))
 
     def test_ensure_workspace_trusted_single_arg_temp_dir_and_corrupt_json_guard(self) -> None:
         # Calling `ensure_workspace_trusted(cwd)` with only 1 argument on a temp dir works

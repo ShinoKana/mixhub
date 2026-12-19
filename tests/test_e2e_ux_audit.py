@@ -1013,7 +1013,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
             reader_app.stdscr.addstr.reset_mock()
             reader_app.draw()
             ext_live_input_texts = [c.args[2] for c in reader_app.stdscr.addstr.call_args_list if c.args[0] == 29]
-            self.assertEqual(ext_live_input_texts, [tui.LBL_RESUME_CHIP, " Go to Tab   "])
+            self.assertEqual(ext_live_input_texts, [" Resume   ", tui.LBL_GOTO_CHIP])
             reader_app.sessions[0]["isLive"] = False
             reader_app.stdscr.addstr.reset_mock()
             reader_app.draw()
@@ -1025,7 +1025,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                  patch.object(reader_app, "_prompt_and_send_unified_message") as mock_legacy_send:
                 reader_app._handle_mouse(parsed_event=(0, 5, 29, False))
                 self.assertTrue(mock_act_pool.called)
-                self.assertEqual(mock_act_pool.call_args.kwargs.get("force_takeover"), True)
+                self.assertEqual(mock_act_pool.call_args.kwargs.get("force_takeover"), False)
                 self.assertFalse(mock_legacy_send.called)
 
             # Verify single-clicking a sidebar row whose session is ALREADY in hubpool immediately switches to its live hubpool window
@@ -1586,8 +1586,8 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 app.draw()
                 mc_calls = bar_calls()
                 assert_transparent_bar(mc_calls)
-                self.assertTrue(any(c[0] == 29 and c[2] == tui.LBL_RESUME_CHIP and c[3] == hov_attr for c in mc_calls))
-                self.assertTrue(any(c[0] == 29 and c[2] == " Go to Tab   " and c[3] == color(tui.P_META) for c in mc_calls))
+                self.assertTrue(any(c[0] == 29 and c[2] == " Resume   " and c[3] == color(tui.P_META) for c in mc_calls))
+                self.assertTrue(any(c[0] == 29 and c[2] == tui.LBL_GOTO_CHIP and c[3] == hov_attr for c in mc_calls))
                 self.assertFalse(any(c[0] == 29 and "Relay" in str(c[2]) for c in mc_calls))
 
                 # Hover `Go to Tab` when idle -> moves focus (` Go to Tab ↵ ` in `P_USER_BOX | A_BOLD`) to `Go to Tab`, `Resume` becomes ` Resume   ` in `P_META`
@@ -3265,7 +3265,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 focus_ext.assert_called_once_with(app.sessions[0])
                 double_click("unread")
                 act_pool.assert_called_once_with(
-                    app.sessions[2], tui.current_outer_session_name(), force_takeover=True, app=app
+                    app.sessions[2], tui.current_outer_session_name(), force_takeover=False, app=app
                 )
 
             # Outside tmux (or with mocked IO) it only selects + previews
@@ -3519,7 +3519,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
             st0 = rd._compute_preview_bar_state(30, 100, 0, False)
             self.assertEqual(st0["hdr"]["relay_items"], [])
             pills0 = st0["bar"]["pills"]
-            self.assertEqual([p[0] for p in pills0], [" Resume ↵ ", " Go to Tab   "])
+            self.assertEqual([p[0] for p in pills0], [" Resume   ", " Go to Tab ↵ "])  # default is never the takeover action
             coords0 = [(p[1], p[2]) for p in pills0]
 
             def feed_reader_keys(keys):
@@ -3534,8 +3534,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                     except KeyboardInterrupt:
                         pass
 
-            # Pressing KEY_RIGHT moves focus from Resume (0) -> Go to Tab (1) without shifting x-coords
-            feed_reader_keys([tui.curses.KEY_RIGHT])
+            # Default focus is already Go to Tab (1); x-coords stay put
             pills1 = rd._compute_preview_bar_state(30, 100, 0, False)["bar"]["pills"]
             self.assertEqual([p[0] for p in pills1], [" Resume   ", " Go to Tab ↵ "])
             self.assertEqual([(p[1], p[2]) for p in pills1], coords0)
@@ -3562,7 +3561,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
             self.assertFalse(tui._is_external_tab_session(daemon_codex_s))
             can_take, _ = rd._release_external_session_lock(daemon_codex_s)
             self.assertTrue(can_take)
-            self.assertFalse(codex_lock.exists())
+            self.assertTrue(codex_lock.exists())
 
             # `_sync_reader_selection` with a session id not yet in `rd.sessions` inserts a placeholder and never flashes Home (-1)
             tui.write_active_selection({"id": "unindexed-session-999", "tool": "codex", "title": "Draft Session"}, activate_reader=False)
@@ -3710,7 +3709,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 self.assertEqual(last_rec["session_id"], X1)
 
                 # Daemon-locked Codex session (`isLive=True, processes=[], no tty`) is Mode B (`pmode == "B"`),
-                # and `_release_external_locks_before_takeover` unlinks stale `~/.codex/thread-writer-locks/<id>.lock`
+                # and `_release_external_locks_before_takeover` must NOT unlink Codex's native `~/.codex/thread-writer-locks/<id>.lock`
                 daemon_codex = {"id": X1, "tool": "codex", "isLive": True, "processes": [], "agentState": "done_idle"}
                 self.assertFalse(tui._is_external_tab_session(daemon_codex))
                 self.assertEqual(tui._session_preview_mode_and_state(daemon_codex)[0], "B")
@@ -3721,7 +3720,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 self.assertTrue(lock_file.exists())
                 ok_rel, _ = sb._release_external_locks_before_takeover(daemon_codex, force_takeover=False)
                 self.assertTrue(ok_rel)
-                self.assertFalse(lock_file.exists())
+                self.assertTrue(lock_file.exists())
 
     def test_24_fullscreen_resize_zero_main_thread_subprocess_and_clean_hooks(self):
         """

@@ -397,7 +397,7 @@ class ReaderMixin:
         if action_key == "resume":
             self._mark_session_seen(s)
             self._write_active_selection(s)
-            _pool.activate_session_in_hubpool(s, current_outer_session_name(), force_takeover=True, app=self)
+            _pool.activate_session_in_hubpool(s, current_outer_session_name(), force_takeover=False, app=self)
             self._dirty = True
             return True
         if action_key == "goto_tab":

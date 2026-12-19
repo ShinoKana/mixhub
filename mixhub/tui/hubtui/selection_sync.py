@@ -136,7 +136,7 @@ class SelectionSyncMixin:
                                close_window=close_windows[0] if close_windows else "",
                                close_windows=close_windows[1:])
         if native:
-            activated = _pool.activate_session_in_hubpool(s, current_outer_session_name(), force_takeover=activate_live, app=self, focus_outer=activate_live)
+            activated = _pool.activate_session_in_hubpool(s, current_outer_session_name(), force_takeover=False, app=self, focus_outer=activate_live)
             if not activated:
                 return False
             for close_window in close_windows:

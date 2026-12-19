@@ -80,22 +80,15 @@ def capture_process_identity(
     return ProcessIdentity(boot_id=resolved_boot, pid=pid, start_time=resolved_start)
 
 
-def safe_kill_process(
+def verify_process_identity(
     identity: ProcessIdentity | dict | tuple,
-    sig: int = signal.SIGTERM,
     *,
     run_fn: Callable = subprocess.run,
-    kill_fn: Callable[[int, int], None] = os.kill,
     current_boot_id: str | None = None,
 ) -> bool:
     """
-    Send `sig` to `identity.pid` ONLY IF all 4 guards pass:
-      1) `pid > 1` and `pid` is neither the current process nor its parent (`os.getpid()`, `os.getppid()`).
-      2) `current_boot_id == identity.boot_id` (host has not rebooted since PID was recorded).
-      3) Live process `pid` exists and its `ps -o lstart=` matches `identity.start_time` (PID was not recycled).
-      4) Live process command line is a recognized coding agent CLI (`claude`, `codex`, `agy`, `gemini`, `opencode`),
-         never a system daemon or unrelated process.
-    Returns `True` if signal was sent, `False` if refused or process already exited.
+    True only if all 4 guards of `safe_kill_process` pass right now (pid sane, same boot, same start time, still a
+    recognized agent CLI). Sends nothing; call it before any step that must not run for a recycled PID.
     """
     try:
         ident = ProcessIdentity.from_mapping(identity)
@@ -125,10 +118,27 @@ def safe_kill_process(
         elif live_start != ident.start_time:
             return False
 
-        if not is_recognized_agent_command(live_args):
-            return False
+        return bool(is_recognized_agent_command(live_args))
+    except Exception:
+        return False
 
-        kill_fn(pid, sig)
+
+def safe_kill_process(
+    identity: ProcessIdentity | dict | tuple,
+    sig: int = signal.SIGTERM,
+    *,
+    run_fn: Callable = subprocess.run,
+    kill_fn: Callable[[int, int], None] = os.kill,
+    current_boot_id: str | None = None,
+) -> bool:
+    """
+    Send `sig` to `identity.pid` ONLY IF all 4 guards of `verify_process_identity` pass.
+    Returns `True` if signal was sent, `False` if refused or process already exited.
+    """
+    try:
+        if not verify_process_identity(identity, run_fn=run_fn, current_boot_id=current_boot_id):
+            return False
+        kill_fn(ProcessIdentity.from_mapping(identity).pid, sig)
         return True
     except (ProcessLookupError, PermissionError, OSError):
         return False

@@ -11,13 +11,52 @@ import time
 from mixhub.hub.shell import _DEFAULT_RUN, run
 from mixhub.hub.util import read_json, stamp
 from mixhub.i18n import t
-from mixhub.proc.guard import safe_kill_process
+from mixhub.proc.guard import safe_kill_process, verify_process_identity
 from mixhub.proc.identity import ProcessIdentity
 from mixhub.proc.tree import parse_ps_snapshot
 
 
 class LifecycleMixin:
     """Hibernate / close / idle GC / storage slimming."""
+
+    _REFUSALS = {
+        "not_mixhub_window": "This session does not run in a MixHub window; quit it in its own terminal",
+        "proc_table_unreadable": "Could not read the process table, so nothing was put to sleep",
+        "identity_changed": "A process is no longer the one MixHub started; nothing was stopped",
+        "kill_window_failed": "Could not close the session's tmux window; nothing was recorded",
+        "still_running": "The process did not exit; the session was not put to sleep",
+    }
+
+    @classmethod
+    def _refusal(cls, reason, dry, **extra):
+        text = cls._REFUSALS.get(reason, reason)
+        return {"ok": False, "dry_run": dry, "saved": False, "reason": reason, "error": text, "pendingPids": [], **extra}
+
+    def _fresh_proc_table(self):
+        """The current process table (`pid -> info`), or None if it can't be read."""
+        try:
+            if "processes" not in self.__dict__ or run is not _DEFAULT_RUN:
+                table = parse_ps_snapshot(run(["ps", "-axo", "pid,ppid,tty,rss,etime,lstart,command"]))
+                if table:
+                    self._last_proc_table = table
+                return table or None
+            return getattr(self, "_last_proc_table", None)  # processes stubbed out (tests)
+        except Exception:
+            return None
+
+    def hibernate_refusal(self, session, processes, proc_table=None):
+        """The one pre-flight check for every sleep path (auto, single web, bulk web): `None` if the session may be
+        put to sleep, else a reason. Same rules as auto-sleep: MixHub's own windows only, a readable process table,
+        and no `sleep_blockers` (working/waiting, subagents, open tool calls, background tasks, user processes)."""
+        if not processes or not all(p.get("resident") for p in processes):
+            return "not_mixhub_window"
+        table = proc_table or self._fresh_proc_table()
+        if not table:
+            return "proc_table_unreadable"
+        blockers = self.sleep_blockers(session, proc_table=table)
+        if blockers:
+            return "busy: " + ", ".join(blockers[:3])
+        return None
 
     def hibernate(self, session, processes, dry, keep_working_set=False):
         plan_procs = []
@@ -33,66 +72,93 @@ class LifecycleMixin:
                 # True = Hub auto-hibernated on the user's behalf (stays in Active); False = user closed it (Recent).
                 "hibernatedByHub": bool(keep_working_set)}
         # A dry run is entirely side-effect free, including persistent state.
-        if not dry:
-            if keep_working_set:
+        if dry:
+            return {"ok": True, "dry_run": True, "saved": False, "state": plan, "signals": ["SIGTERM", "SIGINT if still running after 1.5s"], "pendingPids": []}
+
+        # 1. Re-verify every process identity before touching anything: a recycled PID must not be signalled, and
+        #    its window must not be closed.
+        ident_by_pid = {}
+        for p in processes:
+            ident = p.get("identity")
+            if not isinstance(ident, ProcessIdentity) and p.get("boot_id") and p.get("start_time"):
+                ident = ProcessIdentity(boot_id=str(p["boot_id"]), pid=int(p["pid"]), start_time=str(p["start_time"]))
+            if not isinstance(ident, ProcessIdentity) or not verify_process_identity(ident):
+                return self._refusal("identity_changed", dry)
+            ident_by_pid[p["pid"]] = ident
+
+        # 2. The marker must exist before the CLI exits, so its on-exit keeps the session in Active.
+        marker = os.path.join(self.root, "data", "hibernating", str(session["id"]))
+        marker_written = False
+        if keep_working_set:
+            try:
+                os.makedirs(os.path.dirname(marker), exist_ok=True)
+                with open(marker, "w", encoding="utf-8") as hf:
+                    hf.write(str(time.time()))
+                marker_written = True
+            except OSError:
+                pass
+
+        def fail(reason, **extra):
+            if marker_written:
                 try:
-                    hib_dir = os.path.join(self.root, "data", "hibernating")
-                    os.makedirs(hib_dir, exist_ok=True)
-                    with open(os.path.join(hib_dir, str(session["id"])), "w", encoding="utf-8") as hf:
-                        hf.write(str(time.time()))
+                    os.remove(marker)
                 except OSError:
                     pass
-            else:
-                self._remove_from_working_set(session["tool"], session["id"])
-            self.save(session["tool"] + ":" + session["id"], plan)
-            if "processes" not in self.__dict__:
-                win_name = f"w-{session['tool']}-{session['id'][:12]}"
-                subprocess.run(["tmux", "-L", "hubpool", "kill-window", "-t", f"pool:{win_name}"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            remaining = []
-            unsignalled = []
-            ident_by_pid = {}
-            for p in processes:
-                pid = p["pid"]
-                ident = p.get("identity")
-                if not isinstance(ident, ProcessIdentity) and p.get("boot_id") and p.get("start_time"):
-                    ident = ProcessIdentity(
-                        boot_id=str(p["boot_id"]),
-                        pid=int(pid),
-                        start_time=str(p["start_time"]),
-                    )
-                if isinstance(ident, ProcessIdentity):
-                    ident_by_pid[pid] = ident
-                    if safe_kill_process(ident, signal.SIGTERM, kill_fn=os.kill):
-                        remaining.append(pid)
-                else:
-                    # Without an identity the PID could belong to anything by now: leave it running.
-                    unsignalled.append(pid)
+            return self._refusal(reason, dry, **extra)
+
+        # 3. Close the tmux window; a failure other than "already gone" aborts before anything is recorded.
+        if "processes" not in self.__dict__:
+            win_name = f"w-{session['tool']}-{session['id'][:12]}"
+            try:
+                r = subprocess.run(["tmux", "-L", "hubpool", "kill-window", "-t", f"pool:{win_name}"],
+                                   capture_output=True, text=True)
+            except (OSError, subprocess.SubprocessError):
+                return fail("kill_window_failed")
+            err = str(getattr(r, "stderr", "") or "").lower()
+            if getattr(r, "returncode", 0) != 0 and not any(m in err for m in ("can't find", "no server running", "no such file")):
+                return fail("kill_window_failed")
+
+        # 4. Stop the processes, then confirm they are gone.
+        remaining = []
+        for p in processes:
+            if safe_kill_process(ident_by_pid[p["pid"]], signal.SIGTERM, kill_fn=os.kill):
+                remaining.append(p["pid"])
+
+        def wait_gone(pids):
             deadline = time.monotonic() + 1.5
-            while remaining and time.monotonic() < deadline:
-                alive = {p["pid"] for p in self.processes()}
-                remaining = [pid for pid in remaining if pid in alive]
-                if remaining:
+            while pids and time.monotonic() < deadline:
+                alive = {q["pid"] for q in self.processes()}
+                pids = [pid for pid in pids if pid in alive]
+                if pids:
                     time.sleep(0.1)
-            for pid in remaining:
-                safe_kill_process(ident_by_pid[pid], signal.SIGINT, kill_fn=os.kill)
-            remaining += unsignalled
-            self.scanned = 0
-        else:
-            remaining = []
-        return {"ok": True, "dry_run": dry, "saved": not dry, "state": plan, "signals": ["SIGTERM", "SIGINT if still running after 1.5s"], "pendingPids": remaining}
+            return pids
+
+        remaining = wait_gone(remaining)
+        for pid in remaining:
+            safe_kill_process(ident_by_pid[pid], signal.SIGINT, kill_fn=os.kill)
+        remaining = wait_gone(remaining)
+        if remaining:
+            return fail("still_running", pendingPids=remaining)
+
+        # 5. Only now is the session recorded as asleep.
+        if not keep_working_set:
+            self._remove_from_working_set(session["tool"], session["id"])
+        self.save(session["tool"] + ":" + session["id"], plan)
+        self.scanned = 0
+        return {"ok": True, "dry_run": False, "saved": True, "state": plan, "signals": ["SIGTERM", "SIGINT if still running after 1.5s"], "pendingPids": []}
 
     def close_session(self, tool: str, sid: str, dry_run: bool = False) -> dict:
         """Explicitly close a session from Hub's Active working set (`✕` / `Sleep / Idle`), moving it to `Recent` (`·`)."""
         s = self.get(tool, sid, force=True)
         # Only processes in MixHub's own windows; an agent the user started elsewhere keeps running.
         processes = [p for p in s.get("processes") or [] if p.get("resident")]
+        if processes:
+            # `hibernate` drops it from the working set once the stop is confirmed.
+            res = self.hibernate(s, processes, dry=dry_run, keep_working_set=False)
+            res["removedFromWorkingSet"] = bool(res.get("ok"))
+            return res
         if not dry_run:
             self._remove_from_working_set(tool, sid)
-        if processes:
-            res = self.hibernate(s, processes, dry=dry_run, keep_working_set=False)
-            res["removedFromWorkingSet"] = True
-            return res
         if not dry_run:
             self.save(f"{tool}:{sid}", {"cwd": s.get("cwd") or self.home, "hibernatedAt": time.time(), "hibernatedByHub": False})
             if "processes" not in self.__dict__:
@@ -178,7 +244,7 @@ class LifecycleMixin:
                 if proc_table_failed:
                     continue
                 try:
-                    if self.sleep_blockers(s, proc_table=proc_table):
+                    if self.hibernate_refusal(s, res_procs, proc_table=proc_table):
                         continue
                     r = self.hibernate(s, res_procs, dry=dry_run, keep_working_set=True)
                     results.append({"tool": s["tool"], "id": s["id"], **r})
@@ -197,6 +263,7 @@ class LifecycleMixin:
             # Revalidate session/PID/status immediately before signaling each process.
             session = self.get(tool, sid, force=True)
             if any(p["pid"] == pid and p.get("status") == "idle" and p.get("resident") for p in session["processes"]):
+                # `action` runs the shared pre-flight check; a refusal comes back as `ok: False` with a reason.
                 results.append({"tool": tool, "id": sid, **self.action(tool, sid, "hibernate", {"dry_run": dry, "pid": pid})})
         return {"ok": True, "dry_run": dry, "results": results}
 

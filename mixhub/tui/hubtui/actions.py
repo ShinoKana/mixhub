@@ -20,7 +20,6 @@ from mixhub.tmux.new_sessions import _NEW_HUBPOOL_SESSIONS, _make_new_hubpool_se
 from mixhub.tmux.outer import current_outer_session_name, current_pool_session_name
 from mixhub.tmux.session_state import _clear_hibernating
 from mixhub.tmux.pool import (
-    _unlink_stale_codex_lock_file,
     focus_external_session,
     takeover_external_session_in_hubpool,
 )
@@ -193,17 +192,14 @@ class SessionActionsMixin:
         - Only if `force_takeover=True` AND the session is not working / has no active subagents,
           gracefully terminate the idle external process (`SIGTERM`) so `hubpool` can take over.
         """
-        home_dir = getattr(getattr(self, "hub", None), "home", None)
         ext_procs = [p for p in s.get("processes", []) if not p.get("resident")]
         if not ext_procs:
-            unlinked = _unlink_stale_codex_lock_file(s, home_dir=home_dir)
             _diag.log_tui_diag(
                 "release_external_lock",
                 session_id=str(s.get("id", "")),
                 tool=str(s.get("tool", "")),
                 ext_procs=0,
                 force_takeover=bool(force_takeover),
-                unlinked_codex_lock=bool(unlinked),
             )
             return True, ""
         # Never terminate an actively working or wait_input external session or one with active subagents
@@ -231,7 +227,11 @@ class SessionActionsMixin:
             res = self.hub.hibernate(s, ext_procs, dry=False, keep_working_set=True)
             # The marker is for MixHub's own on-exit, which this outside process doesn't run.
             _clear_hibernating(s["id"])
-            pending = set((res or {}).get("pendingPids") or [])
+            if not (res or {}).get("ok"):
+                _diag.log_tui_diag("release_external_lock", session_id=str(s.get("id", "")), action="takeover_refused",
+                                   reason=str((res or {}).get("reason", ""))[:80])
+                return False, "Could not stop the original session; it was left running"
+            pending =set((res or {}).get("pendingPids") or [])
             deadline = time.monotonic() + 5.0
             while pending:
                 pending &= {p.get("pid") for p in self.hub.processes()}
@@ -242,9 +242,10 @@ class SessionActionsMixin:
                     return False, "The other terminal's session is still exiting; open it again in a moment"
                 time.sleep(0.2)
             time.sleep(0.25)
-        except Exception:
-            pass
-        unlinked = _unlink_stale_codex_lock_file(s, home_dir=home_dir)
+        except Exception as exc:
+            # Never start a second writer when stopping the original did not demonstrably succeed
+            _diag.log_tui_diag("release_external_lock", session_id=str(s.get("id", "")), action="takeover_failed", error=str(exc)[:200])
+            return False, "Could not stop the original session; it was left running"
         _diag.log_tui_diag(
             "release_external_lock",
             session_id=str(s.get("id", "")),
@@ -252,7 +253,6 @@ class SessionActionsMixin:
             ext_procs=len(ext_procs),
             force_takeover=bool(force_takeover),
             action="hibernate_and_takeover",
-            unlinked_codex_lock=bool(unlinked),
         )
         return True, "Released external lock and resumed in right pane"
 
