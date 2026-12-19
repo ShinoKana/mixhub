@@ -76,3 +76,17 @@ def test_cache_keeps_host_and_hostname_fresh_and_stale(tmp_path):
     P.write_cache("Remote", {"ok": False, "error": "timeout", "fetchedAt": r["fetchedAt"] + 100}, cache_dir=d)
     c = P.read_cached("Remote", cache_dir=d, now=r["fetchedAt"] + 100)
     assert c["stale"] and c["host"] == "Remote" and c["hostname"] == "remote.local"
+
+
+def test_remote_command_uses_the_peers_login_shell_not_zsh(tmp_path):
+    # a Linux peer may have only bash: sshd hands the string to the login shell, which runs "$SHELL" -lc
+    import os
+    import shutil
+    import subprocess
+    from mixhub.move import peers as P
+    assert "zsh" not in P.REMOTE_LS and "zsh" not in P.remote("mixhub attach x")
+    (tmp_path / "mixhub").write_text("#!/bin/sh\necho \"ran $*\"\n")
+    (tmp_path / "mixhub").chmod(0o755)
+    env = {**os.environ, "SHELL": shutil.which("sh"), "PATH": "%s:%s" % (tmp_path, os.environ["PATH"])}
+    r = subprocess.run(["sh", "-c", P.remote("mixhub ls --json")], capture_output=True, text=True, env=env)
+    assert r.stdout.strip() == "ran ls --json"

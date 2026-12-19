@@ -18,7 +18,7 @@ FORMAT = 1
 POLL_S = 10.0
 STALE_S = 45.0
 SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=1")
-REMOTE_LS = "zsh -lc 'mixhub ls --json'"
+REMOTE_LS = "\"$SHELL\" -lc 'mixhub ls --json'"
 
 
 def load_peers(prefs: Optional[dict] = None) -> list:
@@ -150,5 +150,5 @@ def window_command(argv: list, peer_name: str) -> str:
 
 
 def remote(cmd: str) -> str:
-    """Wrap a MixHub command for the peer's login shell (non-interactive ssh has no Homebrew/~/.local/bin on PATH)."""
-    return "zsh -lc %s" % shlex.quote(cmd)
+    """Wrap a MixHub command for the peer's login shell (whatever it is: zsh, bash; non-interactive ssh has no Homebrew/~/.local/bin on PATH)."""
+    return '"$SHELL" -lc %s' % shlex.quote(cmd)
