@@ -531,16 +531,19 @@ class MouseMixin:
         self._focus_outer_right_pane_async()
         return True
 
-    def _ensure_live_tmux_mouse_bindings(self) -> None:
+    def _is_live_tmux_pane(self) -> bool:
+        """True in a real tmux pane; False in tests (mocked subprocess or the fake `TMUX` values they set)."""
         if not os.environ.get("TMUX"):
-            return
-        run_fn = subprocess.run
-        popen_fn = subprocess.Popen
-        if (
-            type(run_fn).__name__ in ("MagicMock", "AsyncMock", "NonCallableMagicMock")
-            or type(popen_fn).__name__ in ("MagicMock", "AsyncMock", "NonCallableMagicMock")
+            return False
+        mocks = ("MagicMock", "AsyncMock", "NonCallableMagicMock")
+        return not (
+            type(subprocess.run).__name__ in mocks
+            or type(subprocess.Popen).__name__ in mocks
             or os.environ.get("TMUX") in ("/tmp/tmux-1000/default,123,0", "test-pool")
-        ):
+        )
+
+    def _ensure_live_tmux_mouse_bindings(self) -> None:
+        if not self._is_live_tmux_pane():
             return
         env = dict(os.environ)
         env.pop("TMUX", None)

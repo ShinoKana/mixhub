@@ -21,8 +21,10 @@ from mixhub.tmux.pool import _session_preview_mode_and_state
 from mixhub.tui import paths as _paths
 from mixhub.tui import quota as _quota
 from mixhub.tui.badges import SPINNER_FRAMES, WORKING_DIAMOND_PERIOD
+from mixhub.tui.diag import log_tui_diag
 from mixhub.tui.drafts import save_unsent_draft
 from mixhub.tui.hubtui import evq
+from mixhub.tui.screen_wake import ScreenWakeRepaint
 from mixhub.tui.quota import _QUOTA_SUMMARY_CACHE
 
 
@@ -56,6 +58,12 @@ class EventLoopMixin:
         except Exception:
             pass
         return False
+
+    def _repaint_outer_terminal(self) -> None:
+        """Clear and fully redraw the Terminal window (after the screen wakes or unlocks, see `screen_wake`)."""
+        session = current_outer_session_name()
+        _outer.set_outer_client_autowrap(session, enabled=False)
+        log_tui_diag("screen_back_repaint", session=session)
 
     def _wait_sidebar_event_kqueue(self):
         """
@@ -491,6 +499,8 @@ class EventLoopMixin:
         if self.reader_only or self.sidebar_only or getattr(self, "header_only", False):
             self.stdscr.nodelay(True)
             self._ensure_live_tmux_mouse_bindings()
+            if self.sidebar_only and self._is_live_tmux_pane():
+                self._screen_wake = ScreenWakeRepaint(self._repaint_outer_terminal)
             if self.reader_only and not getattr(self, "header_only", False):
                 self._sync_reader_selection()
                 self._sync_home_shell()
@@ -508,6 +518,8 @@ class EventLoopMixin:
                     self._sync_header_session_meta()
                 elif self.sidebar_only:
                     self._sync_sidebar_selection()
+                    if getattr(self, "_screen_wake", None) is not None:
+                        self._screen_wake.tick()
                     if self._merge_seen_from_disk():
                         self._dirty = True
                         self._publish_attention()
