@@ -258,7 +258,8 @@ def test_pool_agent_plist_runs_in_the_desktop_session_and_keeps_the_pool():
     assert "mixhub pool-agent ensure" in x and R.POOL_AGENT in x
 
 
-def test_pool_agent_install_writes_only_its_plist_and_loads_it(tmp_path, capsys):
+def test_pool_agent_install_writes_only_its_plist_and_loads_it(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(R.sys, "platform", "darwin")
     calls = []
 
     def run(args, **k):
@@ -270,7 +271,8 @@ def test_pool_agent_install_writes_only_its_plist_and_loads_it(tmp_path, capsys)
     assert ["launchctl", "bootstrap"] in calls and ["launchctl", "kickstart"] in calls
 
 
-def test_pool_agent_install_over_ssh_that_cannot_load_says_it_starts_at_login(tmp_path, capsys):
+def test_pool_agent_install_over_ssh_that_cannot_load_says_it_starts_at_login(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(R.sys, "platform", "darwin")
     def run(args, **k):
         return subprocess.CompletedProcess(args, 5, "", "Bootstrap failed: 5: Input/output error")
     assert R.main_pool_agent(["install"], run=run, home=str(tmp_path)) == 0
@@ -304,3 +306,13 @@ def test_session_running_in_a_new_window_is_found_by_its_terminal():
 def test_pool_agent_sets_a_utf8_locale_for_the_pool():
     # launchd starts jobs without LANG: CJK text in the windows would break.
     assert "<key>LANG</key><string>en_US.UTF-8</string>" in R.pool_agent_plist("/tmp/log")
+
+
+def test_pool_agent_install_refuses_off_macos_before_touching_anything(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(R.sys, "platform", "linux")
+
+    def run(args, **k):
+        raise AssertionError("must not run launchctl")
+    assert R.main_pool_agent(["install"], run=run, home=str(tmp_path)) == 1
+    assert not (tmp_path / "Library").exists()
+    assert "macOS" in capsys.readouterr().err

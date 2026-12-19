@@ -340,6 +340,9 @@ def pool_agent_plist(log_path: str, lang: str = "en_US.UTF-8") -> str:
 
 
 def main_pool_agent(argv, run: Callable = subprocess.run, home: str | None = None) -> int:
+    if argv[:1] == ["install"] and sys.platform != "darwin":
+        sys.stderr.write("pool-agent install is macOS only (it installs a LaunchAgent).\n")
+        return 1
     home = home or os.path.expanduser("~")
     plist = os.path.join(home, "Library", "LaunchAgents", POOL_AGENT + ".plist")
     target = "gui/%d" % os.getuid()
