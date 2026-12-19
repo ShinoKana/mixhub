@@ -49,14 +49,8 @@ USAGE = """Usage: mixhub [command]
                          add --carry PATH (repeatable) for each other repo it changed
   mixhub sleep ID [--json]
                          stop a session through the normal sleep checks (refuses busy or external ones)
-  mixhub session pack|unpack|mark-moved|info|probe ...
-                         the building blocks of `move`
-  mixhub carry plan PATH [--json]
-                         show what moving a git repo's working state to another machine would carry
-  mixhub carry pack PATH [--to NAME] [--have SHA,...] | ssh HOST "zsh -lc 'mixhub carry apply PATH [--json]'"
-                         carry the repo's exact working state (commits, staged, unstaged, untracked) as one
-                         tar stream on a pipe; with --have (from `carry have PATH` over there) it also carries
-                         every commit the other side lacks, so applying never needs the network
+  mixhub session|carry ...
+                         the building blocks of `move`, for scripting it by hand (`--help` on each)
   mixhub pool-agent install|status|uninstall
                          on a Mac other machines reach over ssh: keep the window pool in the desktop session,
                          so agents started there can use the login keychain (Claude stays logged in)
