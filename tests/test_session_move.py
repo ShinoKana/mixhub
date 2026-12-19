@@ -297,6 +297,7 @@ class FakeMachine:
         self.box, self.name, self.git = box, name, git
         self.fail = fail or {}
         self.home = None  # what `session probe` reports as this machine's home, when a test sets it
+        self.runs_mixhub = set()  # probed paths that are the repo this machine's MixHub runs from
         self.git_map = {}  # probed path -> its git root (None: not in a repo); anything else follows `git`
         self.fail_apply_on = None  # a repo root whose `carry apply` fails
         self.carry_have = {"ok": True, "exists": True, "isRepo": True, "commits": ["c1", "c2"]}
@@ -318,6 +319,7 @@ class FakeMachine:
             return j(M.info(args[2], b.hub, b.state, prefix_bytes=pb))
         if key == "session probe":
             h = {"home": self.home} if self.home else {}
+            h["runsMixhub"] = args[2] in self.runs_mixhub
             if args[2] in self.git_map:
                 root = self.git_map[args[2]]
                 return j({"ok": True, "exists": True, "isDir": True, "host": self.name.lower(), "gitRoot": root, **h})
@@ -645,6 +647,18 @@ def test_folder_outside_home_moves_even_when_homes_differ(boxes):
     ma, mb = machines(boxes)
     ma.home, mb.home = "/Users/other", "/home/user"
     assert run_move(ma, mb)["ok"]
+
+
+def test_destination_repo_that_runs_mixhub_is_refused_before_anything_is_stopped(boxes):
+    for carry, where in (([], boxes[0].cwd), (["/x/self"], "/x/self")):
+        ma, mb = machines(boxes)
+        ma.git_map = {"/x/self": "/x/self"}
+        mb.runs_mixhub = {where}
+        res = run_move(ma, mb, carry=carry)
+        assert not res["ok"] and "runs from" in res["error"] and res["state"] == "nothing changed"
+        for k in ("session mark-moved", "sleep", "carry pack"):
+            assert k not in ma.log
+        assert M.moved_to(SID, state=boxes[0].state) is None
 
 
 def test_main_move_passes_every_carry_flag(ask_env):

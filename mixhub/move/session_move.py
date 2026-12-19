@@ -257,8 +257,10 @@ def _git_root(path: str) -> Optional[str]:
 
 def probe(path: str) -> dict:
     p = os.path.abspath(os.path.expanduser(path))
-    return {"ok": True, "path": p, "exists": os.path.exists(p), "isDir": os.path.isdir(p), "gitRoot": _git_root(p),
-            "host": local_host(), "home": _home()}
+    root = _git_root(p)
+    code = _git_root(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo this MixHub runs from
+    return {"ok": True, "path": p, "exists": os.path.exists(p), "isDir": os.path.isdir(p), "gitRoot": root,
+            "host": local_host(), "home": _home(), "runsMixhub": bool(root and root == code)}
 
 
 PROTOCOL = 4  # bump when the move steps or what they exchange change: both machines must run the same
@@ -769,6 +771,9 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         res, xd = call(dst, ["session", "probe", root, "--json"])
         if res.rc != 0 or not isinstance(xd, dict):
             return fail("preflight", "cannot reach %s: %s" % (D, _why(res, xd)), "nothing changed")
+        if xd.get("runsMixhub"):
+            return fail("preflight", "%s is the repo MixHub itself runs from on %s; carrying into it would replace the "
+                        "running code" % (root, D), "nothing changed")
         has = bool(xd.get("isDir"))
         if not has and not (xplan.get("origin_url") or xplan.get("head")):
             return fail("preflight", "the repo %s does not exist on %s and cannot be cloned there" % (root, D),
@@ -785,12 +790,15 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
             return fail("preflight", "the home folders differ (%s on %s, %s on %s), so its folders have no matching path "
                         "there" % (s_home, S, d_home, D), "nothing changed")
     d_has_dir = bool(dp.get("isDir"))
-    d_has_repo = d_has_dir
+    dr = dp
     if git and repo != cwd:
         res, dr = call(dst, ["session", "probe", repo, "--json"])
         if res.rc != 0 or not isinstance(dr, dict):
             return fail("preflight", "cannot reach %s: %s" % (D, _why(res, dr)), "nothing changed")
-        d_has_repo = bool(dr.get("isDir"))
+    if git and dr.get("runsMixhub"):
+        return fail("preflight", "%s is the repo MixHub itself runs from on %s; carrying into it would replace the "
+                    "running code" % (repo, D), "nothing changed")
+    d_has_repo = bool(dr.get("isDir"))
     if not d_has_dir and not (git and (cplan.get("origin_url") or cplan.get("head"))):
         return fail("preflight", "the folder %s does not exist on %s and is not a git repo that can be cloned there" % (cwd, D),
                     "nothing changed")
