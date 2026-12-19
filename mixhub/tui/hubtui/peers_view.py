@@ -243,11 +243,11 @@ class PeerViewMixin:
 
     # ---- new-session menu --------------------------------------------------------------------------------------
     def launchable_items(self) -> list:
-        """`new_session_items()` for the selected target: a peer only offers the agents `mixhub new` can start."""
-        items = list(self.new_session_items())
+        """`new_session_items()` for this machine; for a peer, every agent `mixhub new` can start (what is installed
+        here says nothing about the peer; a missing CLI fails visibly in the window)."""
         if self.new_target():
-            items = [r for r in items if r[0] in _NEW_TOOLS] or items
-        return items
+            return [r for r in self.NEW_SESSION_ITEMS if r[0] in _NEW_TOOLS]
+        return list(self.new_session_items())
 
     def menu_session_items(self) -> list:
         """`New Session` card rows: the target chips (only with peers), the agents, then `in <folder> ▾`.

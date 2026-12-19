@@ -67,6 +67,16 @@ class DefaultTargetTest(unittest.TestCase):
         app = self.make(default="Nobody")  # not a configured peer: Local
         self.assertEqual(app.new_target(), "")
 
+    def test_peer_target_offers_agents_missing_here(self):
+        """The menu for Remote lists what `mixhub new` can start there, not only what is installed on this machine."""
+        app = self.make(default="Remote")
+        with patch("tui.shutil.which", side_effect=lambda b: "/bin/claude" if b == "claude" else None), \
+                patch.object(app, "_available_agent_tools", return_value={"claude"}):
+            self.assertEqual([r[0] for r in app.new_session_items()], ["claude"])
+            self.assertEqual([r[0] for r in app.launchable_items()], ["claude", "codex", "agy"])
+            app._new_target = ""  # Local: unchanged, only this machine's agents
+            self.assertEqual([r[0] for r in app.launchable_items()], ["claude"])
+
     def test_no_peers_card_identical_to_before(self):
         app = self.make(peers=False)
         keys = [r[0] for r in app.menu_session_items()]
