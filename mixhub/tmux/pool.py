@@ -256,7 +256,8 @@ def activate_session_in_hubpool(
         if app is not None and init_wins is None:
             init_wins = set()
             app._initialized_header_wins = init_wins
-        if init_wins is None or wname not in init_wins:
+        # Moved away: only focus what is there; the header step would respawn the CLI pane (`--resume`) here too.
+        if not moved and (init_wins is None or wname not in init_wins):
             _headers.ensure_hubpool_window_header(wname, s["tool"], s["id"], env=env)
             if init_wins is not None:
                 init_wins.add(wname)

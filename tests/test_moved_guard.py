@@ -105,6 +105,24 @@ class MovedGuardTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertFalse(any("new-window" in c for c in calls))
 
+    def test_moved_window_left_with_only_its_header_is_not_given_a_new_cli(self):
+        # The CLI pane exited, the `--header` pane stayed: re-attaching the header would respawn `claude --resume`.
+        M.mark_moved(SID, "Remote", state=self.state)
+        w = "w-claude-" + SID[:12]
+        P._HUBPOOL_WINS_CACHE.update({"ts": 0.0, "wins": set()})
+        run, calls = self._fake_tmux(["reader", w])
+
+        def run_header_only(args, **kw):
+            res = run(args, **kw)
+            if "list-panes" in args:
+                res.stdout = "%1|0|2|mixhub --header claude x|/\n"
+            return res
+        with patch.object(P.subprocess, "run", run_header_only), patch.object(P.subprocess, "Popen"), \
+                patch.object(P._outer, "focus_outer_right_pane"):
+            P.activate_session_in_hubpool({"id": SID, "tool": "claude", "cwd": "/"}, "outer", app=None)
+        self.assertFalse(any(c[1:3] == ["-L", "hubpool"] and ("split-window" in c or "new-window" in c)
+                             for c in calls))
+
     def test_failed_new_window_is_not_recorded_in_the_cache(self):
         P._HUBPOOL_WINS_CACHE.update({"ts": 0.0, "wins": set()})
         self.addCleanup(P._HUBPOOL_WINS_CACHE.update, {"ts": 0.0, "wins": set()})
