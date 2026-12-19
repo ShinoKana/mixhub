@@ -12,6 +12,7 @@ Nothing here commits, pushes, or stops an agent MixHub did not start. Claude onl
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import io
 import json
@@ -105,10 +106,15 @@ def mark_moved(sid: str, to: str, state: Optional[str] = None, now: Optional[flo
     if carry:
         rec["carry"] = [str(c) for c in carry]
     path = os.path.join(d, sid + ".json")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(rec, f)
-    os.replace(tmp, path)
+    with open(path + ".guard", "a") as guard:  # one check-then-replace at a time per session
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        cur = moved_to(sid, state)
+        if moving and cur and cur.get("state") == "moving" and cur.get("move") != rec.get("move"):
+            raise MoveError("already being moved by move %s (to %s); finish that one first" % (cur.get("move"), cur.get("to")))
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(rec, f)
+        os.replace(tmp, path)
     return rec
 
 
@@ -855,7 +861,8 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         return "%s; unlocked on %s again, nothing moved" % (state, S)
 
     # b. lock S -------------------------------------------------------------------------
-    mid = uuid.uuid4().hex[:12]  # only this move may remove the locks it sets
+    # only this move may remove the locks it sets; finishing an interrupted move keeps its id
+    mid = lk.get("move") if lk.get("state") == "moving" and lk.get("role") != "incoming" and lk.get("move") else uuid.uuid4().hex[:12]
     out["move"] = mid
     mark = ["session", "mark-moved", full, "--to", dst_name_for_marker or D, "--move", mid, "--moving"] + \
         (["--host", d_host] if d_host else []) + \

@@ -559,6 +559,35 @@ def test_finish_after_an_interrupted_move_still_carries_the_named_repos(boxes):
     assert res["ok"] and "/x/o" in carry_calls(mb, "apply")
 
 
+def test_a_second_move_cannot_take_over_a_lock_set_after_its_preflight(boxes):
+    # Move 1 passed preflight (no lock); move 2 locks first; move 1's lock must be refused, not replace it.
+    ma, mb = machines(boxes)
+    real = ma.run
+
+    def run(args, stdin=None, stdout=None):
+        if args[:2] == ["session", "mark-moved"] and not getattr(run, "raced", False):
+            run.raced = True
+            M.mark_moved(SID, "B", state=boxes[0].state, move_id="other", moving=True)
+        if args[:2] == ["session", "mark-moved"]:
+            try:
+                return real(args, stdin, stdout)
+            except M.MoveError as exc:
+                return M.Result(1, "", str(exc))
+        return real(args, stdin, stdout)
+    res = M.move(SID, {"name": "A", "run": run}, {"name": "B", "run": mb.run})
+    assert not res["ok"] and res["error"].startswith("lock:")
+    assert M.moved_to(SID, state=boxes[0].state)["move"] == "other"
+    assert "sleep" not in ma.log
+
+
+def test_finish_reuses_the_interrupted_moves_id(boxes):
+    ma, mb = machines(boxes, fb={"open": (255, "", "ssh: connect to host remote: Operation timed out")})
+    first = run_move(ma, mb)
+    mb.fail = {}
+    second = run_move(ma, mb)
+    assert second["ok"] and second["move"] == first["move"]
+
+
 def test_json_steps_and_plan_list_each_repo(boxes):
     ma, mb = machines(boxes)
     ma.git_map = {"/x/o": "/x/o"}
