@@ -282,6 +282,14 @@ def test_main_sleep_exit_code(capsys):
     assert M.main_sleep([SID, "--json"], FakeHub(s)) == 0
 
 
+def test_sleep_rejects_unknown_options_before_stopping_anything(capsys):
+    s = [{"id": SID, "tool": "claude", "isLive": True, "processes": [{"pid": 1}]}]
+    h = FakeHub(s)
+    assert M.main_sleep([SID, "--dry-run"], h) == 2
+    assert h.actions == []
+    assert "dry-run" in capsys.readouterr().err
+
+
 # ---- orchestrator
 class FakeMachine:
     """Runs `mixhub ARGS` against a Box in-process; `fail` maps a command key to (rc, stdout, stderr)."""
@@ -608,6 +616,15 @@ def test_plan_says_a_non_repo_folder_carries_nothing_from_other_repos(boxes):
     ma.git_map = {"/x/o": "/x/o"}
     res = run_move(ma, mb, dry_run=True, carry=["/x/o"])
     assert "not a git repo" not in M.format_plan(res)
+
+
+def test_move_rejects_unknown_options_and_dry_run_with_ask(ask_env, capsys):
+    ma, mb, calls, run = ask_env
+    asker = Asker("")
+    assert run(["--dry-run"], input_fn=asker) == 2
+    assert run(["--dryrun"], input_fn=asker) == 2
+    assert asker.prompts == [] and ma.log == [] and mb.log == []
+    assert "--dry-run" in capsys.readouterr().err
 
 
 def test_main_move_passes_every_carry_flag(ask_env):

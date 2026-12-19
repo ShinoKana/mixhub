@@ -996,7 +996,23 @@ def _positional(argv: list, value_flags=()) -> list:
     return out
 
 
+def _bad_option(argv: list, cmd: str, allowed: tuple, value_flags=()) -> bool:
+    """An option this command doesn't take: say so and refuse, so a flag like --dry-run is never silently ignored."""
+    skip = False
+    for a in argv:
+        if skip:
+            skip = False
+        elif a in value_flags:
+            skip = True
+        elif a.startswith("--") and a not in allowed:
+            sys.stderr.write("mixhub %s: unknown option %s\n" % (cmd, a))
+            return True
+    return False
+
+
 def main_sleep(argv, hub_factory: Callable = _hub) -> int:
+    if _bad_option(argv, "sleep", ("--json",)):
+        return 2
     pos = _positional(argv)
     if len(pos) != 1:
         sys.stderr.write(USAGE)
@@ -1201,6 +1217,11 @@ def _wait(input_fn, prompt: str) -> None:
 def main_move(argv, runners: Optional[Callable] = None, input_fn: Callable = input, tmux: Callable = _tmux_default,
               execvp: Callable = os.execvp) -> int:
     """runners(peer) -> (here, there), each {"name", "run"}; default: this machine and ssh to the peer."""
+    if _bad_option(argv, "move", ("--to", "--from", "--carry", "--json", "--dry-run", "--ask"), ("--to", "--from", "--carry")):
+        return 2
+    if "--dry-run" in argv and "--ask" in argv:
+        sys.stderr.write("mixhub move: --dry-run and --ask cannot be combined\n")
+        return 2
     pos = _positional(argv, ("--to", "--from", "--carry"))
     to, frm = _opt(argv, "--to"), _opt(argv, "--from")
     carry = _opts(argv, "--carry")
