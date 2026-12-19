@@ -148,6 +148,31 @@ mixhub handoff SESSION_ID --to agy --dry-run
 
 The new session is titled `↳ <source title>`.
 
+## Using a second machine
+
+If you have another machine (an always-on desktop, a server), MixHub can list its sessions in the sidebar, start new ones there, and move a Claude session from one machine to the other. It only uses ssh; nothing new listens on the network.
+
+You need:
+
+- MixHub on both machines, same version, same user name and home folder path.
+- ssh from the machine you sit at to the other one by a host alias, key-based with no prompts (`ssh remote true` works). Any network will do: LAN, a VPN, Tailscale.
+- If the other machine is a Mac: run `mixhub pool-agent install` there once, while logged in at its desktop. Agents MixHub starts there then run in the desktop session and can read the login keychain, so Claude stays logged in.
+
+Then add it to `Preferences` on the machine you sit at:
+
+```json
+{
+  "peers": [{"name": "Remote", "ssh": "remote"}],
+  "default_peer": "Remote"
+}
+```
+
+`name` is what the sidebar shows, `ssh` is the host alias. `default_peer` is optional: the New Session card then starts on that machine unless you pick `Local`.
+
+Moving a session (Claude only): `mixhub move ID --to Remote`, or `Move to Remote` in the sidebar preview, stops it here, carries the transcript and the exact working state of the git repo it runs in (commits, staged, unstaged and untracked files; nothing is committed or pushed), and resumes it there. Add `--carry PATH` for each other repo it changed, `--dry-run` to see the plan first, and `--from Remote` (or `Bring back here`) to bring it back. Until it comes back, the copy here is locked: it is never resumed here and shows as `→ title`. If a move is cut off, run it again or click `Finish move to Remote`.
+
+On the receiving machine a move writes the transcript under `~/.claude/projects/` (a file it replaces is kept under `data/move-backups/`), the carried repos (a stale copy there is stashed, never reset), and a lock in `data/moved/`.
+
 ## Web workbench and notifications
 
 <picture>
@@ -210,7 +235,7 @@ The web workbench and its API listen on `127.0.0.1` only and have no login. They
 - It only answers to `127.0.0.1` and `localhost`, so a reverse proxy or a forwarded port won't work, and shouldn't. To open it from another device, use an SSH tunnel (`ssh -L 8765:127.0.0.1:8765 your-machine`, then `http://localhost:8765`).
 - Notification channels (Telegram, Slack, webhooks) send session titles and message text to those services. Nothing is sent unless you configure a channel.
 
-MixHub reads the agents' transcripts and databases without changing them. It writes to agent files only when you ask it to: renaming a session (the title goes where that agent keeps titles, also while the session runs: a title record appended to a Claude transcript, a row updated in the Codex or Gemini database), workspace trust you opted into with `trust_all_workspaces` or `trust_roots` (so a resume doesn't stop at the trust prompt) and `mixhub sync-rules` (writes `.gemini/GEMINI.md` from `AGENTS.md`).
+MixHub reads the agents' transcripts and databases without changing them. It writes to agent files only when you ask it to: renaming a session (the title goes where that agent keeps titles, also while the session runs: a title record appended to a Claude transcript, a row updated in the Codex or Gemini database), workspace trust you opted into with `trust_all_workspaces` or `trust_roots` (so a resume doesn't stop at the trust prompt) `mixhub sync-rules` (writes `.gemini/GEMINI.md` from `AGENTS.md`) and moving a session to another machine (see [Using a second machine](#using-a-second-machine)).
 
 ## Configuration
 

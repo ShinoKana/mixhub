@@ -6,5 +6,7 @@
   "agy_mouse_shim": "auto",
   "dispatch_scripts": ["my-agent-runner"],
   "update_check": true,
-  "auto_sleep_hours": 0
+  "auto_sleep_hours": 0,
+  "peers": [],
+  "default_peer": ""
 }
