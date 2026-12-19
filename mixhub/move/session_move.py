@@ -86,11 +86,12 @@ def _check_id(sid: str) -> str:
 
 def mark_moved(sid: str, to: str, state: Optional[str] = None, now: Optional[float] = None,
                to_host: Optional[str] = None, move_id: Optional[str] = None, role: str = "source",
-               moving: bool = False) -> dict:
+               moving: bool = False, carry: Optional[list] = None) -> dict:
     """Lock this machine's copy. `to` is the machine that owns it now, as the mover named it; `toHost` that machine's
     own host name. `role`: "source" (it moved away from here) or "incoming" (a copy arrived and waits for the
     hand-over). `move` is the id of the move that set the lock: only that move may remove it. `moving`: the move out
-    of here is still going (state "moving"); no other move may take this copy over until it is finished."""
+    of here is still going (state "moving"); no other move may take this copy over until it is finished. `carry`: the
+    --carry paths of that move, kept so finishing it later carries the same repos."""
     _check_id(sid)
     d = _moved_dir(state)
     os.makedirs(d, exist_ok=True)
@@ -101,6 +102,8 @@ def mark_moved(sid: str, to: str, state: Optional[str] = None, now: Optional[flo
         rec["move"] = str(move_id)
     if moving:
         rec["state"] = "moving"
+    if carry:
+        rec["carry"] = [str(c) for c in carry]
     path = os.path.join(d, sid + ".json")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -731,6 +734,10 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         if cplan.get("midop"):
             return fail("preflight", "the repo is in the middle of a %s on %s; finish or abort it first" % (cplan["midop"], S),
                         "nothing changed")
+    # finishing an interrupted move (e.g. the sidebar's "Finish move") has no --carry flags: reuse the ones it started with
+    lk = inf.get("movedTo") or {}
+    if lk.get("state") == "moving" and lk.get("role") != "incoming" and isinstance(lk.get("carry"), list):
+        carry = list(carry or []) + [c for c in lk["carry"] if c not in (carry or []) and isinstance(c, str)]
     # extra repos named with --carry: each resolves to its git root on the source, goes through the same checks
     extras, seen = [], {repo} if repo else set()
     for xpath in carry or []:
@@ -851,7 +858,8 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
     mid = uuid.uuid4().hex[:12]  # only this move may remove the locks it sets
     out["move"] = mid
     mark = ["session", "mark-moved", full, "--to", dst_name_for_marker or D, "--move", mid, "--moving"] + \
-        (["--host", d_host] if d_host else [])
+        (["--host", d_host] if d_host else []) + \
+        [a for x in carry or [] for a in ("--carry", x)]
     res, mk = call(src, mark)
     if res.rc != 0:
         return fail("lock", "could not lock it on %s: %s" % (S, _why(res, mk)), "nothing changed")
@@ -1012,12 +1020,13 @@ def main_session(argv) -> int:
             _emit(res, as_json, "%s: %s (%d written, %d identical)" % (res["id"], res["state"], len(res["written"]), len(res["skipped"])))
             return 0
         if sub == "mark-moved":
-            pos, to = _positional(rest, ("--to", "--host", "--move")), _opt(rest, "--to")
+            pos, to = _positional(rest, ("--to", "--host", "--move", "--carry")), _opt(rest, "--to")
             if len(pos) != 1 or not to:
                 sys.stderr.write(USAGE)
                 return 2
             rec = mark_moved(pos[0], to, to_host=_opt(rest, "--host"), move_id=_opt(rest, "--move"),
-                             role="incoming" if "--incoming" in rest else "source", moving="--moving" in rest)
+                             role="incoming" if "--incoming" in rest else "source", moving="--moving" in rest,
+                             carry=_opts(rest, "--carry"))
             _emit({"ok": True, **rec}, as_json, "%s moved to %s" % (pos[0], to))
             return 0
         if sub == "unmark":

@@ -344,7 +344,7 @@ class FakeMachine:
             host = args[args.index("--host") + 1] if "--host" in args else None
             M.mark_moved(args[2], args[args.index("--to") + 1], state=b.state, to_host=host,
                          move_id=M._opt(args, "--move"), role="incoming" if "--incoming" in args else "source",
-                         moving="--moving" in args)
+                         moving="--moving" in args, carry=M._opts(args, "--carry"))
             return M.Result(0, "{}")
         if key == "session unmark":
             if not M.clear_moved(args[2], state=b.state, move_id=M._opt(args, "--move")):
@@ -545,6 +545,18 @@ def test_failure_on_the_second_repo_unlocks_the_source_and_names_what_was_carrie
     assert "/x/o not carried" in res["state"] and "unlocked on A again" in res["state"]
     assert "session pack" not in ma.log and "open" not in mb.log
     assert M.moved_to(SID, state=boxes[0].state) is None
+
+
+def test_finish_after_an_interrupted_move_still_carries_the_named_repos(boxes):
+    # "Finish move" reruns `mixhub move ID --to PEER --ask` without the original --carry flags.
+    ma, mb = machines(boxes, fb={"open": (255, "", "ssh: connect to host remote: Operation timed out")})
+    ma.git_map = {"/x/o": "/x/o"}
+    assert not run_move(ma, mb, carry=["/x/o"])["ok"]
+    assert M.moved_to(SID, state=boxes[0].state)["state"] == "moving"
+    mb.fail = {}
+    mb.calls.clear()
+    res = run_move(ma, mb)
+    assert res["ok"] and "/x/o" in carry_calls(mb, "apply")
 
 
 def test_json_steps_and_plan_list_each_repo(boxes):
