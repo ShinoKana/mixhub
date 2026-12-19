@@ -238,8 +238,8 @@ def test_diverged_in_subfile_blocks_main_write(boxes):
 def test_mark_moved_and_unpack_locks_the_copy_until_handover(boxes):
     a, b = boxes
     assert M.moved_to(SID, state=a.state) is None
-    M.mark_moved(SID, "Mio", state=a.state, now=5.0)
-    assert M.moved_to(SID, state=a.state) == {"to": "Mio", "at": 5.0, "role": "source"}
+    M.mark_moved(SID, "Remote", state=a.state, now=5.0)
+    assert M.moved_to(SID, state=a.state) == {"to": "Remote", "at": 5.0, "role": "source"}
     assert os.path.isfile(os.path.join(a.state, "data", "moved", SID + ".json"))
     # the session coming back to a clears it
     b.add()
@@ -254,7 +254,7 @@ def test_mark_moved_and_unpack_locks_the_copy_until_handover(boxes):
 
 def test_mark_moved_rejects_bad_id(tmp_path):
     with pytest.raises(M.MoveError):
-        M.mark_moved("../x", "Mio", state=str(tmp_path))
+        M.mark_moved("../x", "Remote", state=str(tmp_path))
     assert M.moved_to("../x", state=str(tmp_path)) is None
 
 
@@ -755,14 +755,14 @@ def test_runners_never_hand_the_terminal_to_ssh(monkeypatch):
     monkeypatch.setattr(M.subprocess, "run", lambda argv, **kw: calls.append(kw) or
                         type("R", (), {"returncode": 0, "stdout": b"", "stderr": b""})())
     M.local_runner(["ls"])
-    M.ssh_runner({"name": "Mio", "ssh": "mio"})(["ls"])
+    M.ssh_runner({"name": "Remote", "ssh": "remote"})(["ls"])
     assert all(kw["stdin"] is M.subprocess.DEVNULL for kw in calls)
 
 
 def test_open_with_no_answer_keeps_the_source_marked(boxes):
     # ssh dropped while opening: the destination may be running it. Unlocking the source on a lost
     # answer could leave it resumable on both machines; only an explicit "did not start" unlocks it.
-    ma, mb = machines(boxes, fb={"open": (255, "", "ssh: connect to host mio: Operation timed out")})
+    ma, mb = machines(boxes, fb={"open": (255, "", "ssh: connect to host remote: Operation timed out")})
     res = run_move(ma, mb)
     assert not res["ok"]
     assert "session unmark" not in ma.log
@@ -785,7 +785,7 @@ def test_sleep_and_pack_see_a_process_the_hub_hides(boxes, monkeypatch):
     a, _ = boxes
     a.add()
     monkeypatch.setattr(M, "_ps_lines", lambda: ["  4242 /usr/local/bin/claude -p --resume %s hello" % SID,
-                                                 "  4343 /usr/local/bin/mixhub move %s --to Mio --ask" % SID])
+                                                 "  4343 /usr/local/bin/mixhub move %s --to Remote --ask" % SID])
     r = M.sleep(SID, a.hub)
     assert not r["ok"] and "4242" in r["error"] and a.hub.actions == []
     with pytest.raises(M.MoveError, match="4242"):

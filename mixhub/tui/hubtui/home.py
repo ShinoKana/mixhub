@@ -274,7 +274,7 @@ class HomeMixin:
                         self.stdscr.addstr(launch_y, bx, flbl, curses.color_pair(P_USER_BOX if is_fhov else P_META))
                         self._welcome_launchpad_rects.append(("folder", launch_y, bx, bx + fw))
                         bx += fw + gap
-                    if self._peer_cfg():  # `on Mio` / `on Local`: click cycles the machine the buttons start on
+                    if self._peer_cfg():  # `on Remote` / `on Local`: click cycles the machine the buttons start on
                         tlbl = f"on {self.new_target() or 'Local'}"
                         tw = disp_width(tlbl)
                         if bx + tw < right_x + right_w:

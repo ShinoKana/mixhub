@@ -46,7 +46,7 @@ def _age_label(seconds: float) -> str:
 
 
 def peer_status_label(name: str, cached: dict, now: float | None = None) -> str:
-    """Header text: `Mio`, `Mio · offline 3m` (stale), or `Mio · <short error>` before the first good poll."""
+    """Header text: `Remote`, `Remote · offline 3m` (stale), or `Remote · <short error>` before the first good poll."""
     now = time.time() if now is None else now
     if not cached.get("stale"):
         return name
@@ -163,7 +163,7 @@ class PeerViewMixin:
                 rows.extend({"kind": "session", "idx": i, "session": s} for i, s in items)
         return rows
 
-    # ---- new-session target (`[ Mio ✓ ]  [ Local ]` row on the card) -----------------------------------------------
+    # ---- new-session target (`[ Remote ✓ ]  [ Local ]` row on the card) -----------------------------------------------
     def _default_peer_name(self) -> str:
         """`"default_peer"` from Preferences if it names a configured peer, else `""` (= Local). Read once."""
         cached = getattr(self, "_default_peer_cfg", None)

@@ -24,7 +24,7 @@ class MovedGuardTest(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def test_activate_refuses_a_session_moved_away_and_starts_nothing(self):
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         app = MagicMock()
         run, calls = self._fake_tmux(["reader"])
         with patch.object(P.subprocess, "run", run):
@@ -32,11 +32,11 @@ class MovedGuardTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(all("list-windows" in c for c in calls))
         app._ensure_hubpool_ready.assert_not_called()
-        self.assertIn("Mio", app.status_msg)
+        self.assertIn("Remote", app.status_msg)
 
     def test_activate_refuses_when_only_a_stale_cached_window_name_is_left(self):
         # The cache still lists the old window, but tmux no longer has it: resuming would start a second copy.
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         app = MagicMock()
         stale = "w-claude-" + SID[:12]
         P._HUBPOOL_WINS_CACHE["wins"] = {stale}
@@ -46,7 +46,7 @@ class MovedGuardTest(unittest.TestCase):
             ok = P.activate_session_in_hubpool({"id": SID, "tool": "claude", "cwd": "/"}, "outer", app=app)
         self.assertFalse(ok)
         self.assertFalse(any("new-window" in (c.args[0] if c.args else []) for c in probe.call_args_list))
-        self.assertIn("Mio", app.status_msg)
+        self.assertIn("Remote", app.status_msg)
 
     def _fake_tmux(self, windows, select_rc=0, new_rc=0):
         """A tmux stand-in: `windows` is what list-windows reports right now."""
@@ -70,7 +70,7 @@ class MovedGuardTest(unittest.TestCase):
     def test_moved_with_fresh_cache_but_window_gone_refuses(self):
         # Cache is < 0.25 s old and still lists the window; tmux no longer has it.
         import time
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         w = "w-claude-" + SID[:12]
         P._HUBPOOL_WINS_CACHE.update({"ts": time.monotonic(), "wins": {w}})
         self.addCleanup(P._HUBPOOL_WINS_CACHE.update, {"ts": 0.0, "wins": set()})
@@ -80,10 +80,10 @@ class MovedGuardTest(unittest.TestCase):
             ok = P.activate_session_in_hubpool({"id": SID, "tool": "claude", "cwd": "/"}, "outer", app=app)
         self.assertFalse(ok)
         self.assertFalse(any("new-window" in c for c in calls))
-        self.assertIn("Mio", app.status_msg)
+        self.assertIn("Remote", app.status_msg)
 
     def test_moved_window_exists_but_select_fails_never_creates(self):
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         w = "w-claude-" + SID[:12]
         P._HUBPOOL_WINS_CACHE.update({"ts": 0.0, "wins": set()})
         run, calls = self._fake_tmux(["reader", w], select_rc=1)
@@ -92,10 +92,10 @@ class MovedGuardTest(unittest.TestCase):
             ok = P.activate_session_in_hubpool({"id": SID, "tool": "claude", "cwd": "/"}, "outer", app=app)
         self.assertFalse(ok)
         self.assertFalse(any("new-window" in c for c in calls))
-        self.assertIn("Mio", app.status_msg)
+        self.assertIn("Remote", app.status_msg)
 
     def test_moved_window_exists_and_selects(self):
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         w = "w-claude-" + SID[:12]
         P._HUBPOOL_WINS_CACHE.update({"ts": 0.0, "wins": set()})
         run, calls = self._fake_tmux(["reader", w])
@@ -122,14 +122,14 @@ class MovedGuardTest(unittest.TestCase):
         self.assertIsNone(P._moved_elsewhere({"id": SID, "tool": "claude"}))
 
     def test_marker_cleared_by_bringing_it_back(self):
-        M.mark_moved(SID, "Mio", state=self.state)
-        self.assertEqual(P._moved_elsewhere({"id": SID, "tool": "claude"})["to"], "Mio")
+        M.mark_moved(SID, "Remote", state=self.state)
+        self.assertEqual(P._moved_elsewhere({"id": SID, "tool": "claude"})["to"], "Remote")
         M.clear_moved(SID, state=self.state)
         self.assertIsNone(P._moved_elsewhere({"id": SID, "tool": "claude"}))
 
     def test_open_reports_moved(self):
         from mixhub.move import remote_cmds as R
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         hub = MagicMock()
         hub.discover.return_value = {"claude:" + SID: {"id": SID}}
         hub.resolve_session_id.return_value = {"id": SID, "tool": "claude", "isLive": False, "processes": []}
@@ -138,26 +138,26 @@ class MovedGuardTest(unittest.TestCase):
         res = R.open_session(SID, d)
         self.assertFalse(res["ok"])
         self.assertEqual(res["error"], "moved")
-        self.assertEqual(res["movedTo"], "Mio")
+        self.assertEqual(res["movedTo"], "Remote")
         d.activate.assert_not_called()
 
     def test_web_resume_refuses_a_moved_session(self):
         from mixhub.hub.hub import Hub
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         hub = Hub.__new__(Hub)
         with patch.object(Hub, "get", return_value={"id": SID, "tool": "claude", "cwd": "/", "isLive": False,
                                                        "processes": []}), \
                 patch("mixhub.hub.actions.run") as run:
             with self.assertRaises(ValueError) as cm:
                 hub.action("claude", SID, "resume", {})
-        self.assertIn("Mio", str(cm.exception))
+        self.assertIn("Remote", str(cm.exception))
         run.assert_not_called()
 
 
     def test_renaming_a_moved_session_never_writes_into_its_locked_transcript(self):
         # Fable review 12-19: the rename appended to the locked copy, which then looked "continued here".
         from mixhub.hub.hub import Hub
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         hub = Hub.__new__(Hub)
         with patch.object(Hub, "get", return_value={"id": SID, "tool": "claude", "cwd": "/", "path": "/x.jsonl",
                                                        "isLive": False, "processes": []}), \
@@ -171,13 +171,13 @@ class MovedGuardTest(unittest.TestCase):
 
     def test_headless_send_refuses_a_moved_session(self):
         from mixhub.hub import send as S
-        M.mark_moved(SID, "Mio", state=self.state)
+        M.mark_moved(SID, "Remote", state=self.state)
         ran = []
         with patch.object(S, "find_controlled_tmux_pane", return_value=None):
             res = S.send_to_session({"id": SID, "tool": "claude", "cwd": "/", "isLive": False, "processes": []},
                                     "hi", allow_headless_exec=True, headless_runner=lambda c, d: ran.append(c))
         self.assertFalse(res["ok"])
-        self.assertIn("Mio", res.get("message", ""))
+        self.assertIn("Remote", res.get("message", ""))
         self.assertEqual(ran, [])
 
 

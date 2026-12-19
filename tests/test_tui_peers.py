@@ -16,7 +16,7 @@ from mixhub.move import peers as P
 from mixhub.tmux.gateway import FakeTmux
 from mixhub.tui.hubtui.peers_view import peer_status_label, peer_window_name
 
-MIO = {"name": "Mio", "ssh": "mio"}
+REMOTE = {"name": "Remote", "ssh": "remote"}
 RID = "abcdef0123456789-aaaa"
 LOCAL_ID = "11111111-1111-4111-8111-111111111111"
 
@@ -48,13 +48,13 @@ class PeersTuiTest(unittest.TestCase):
         scr = MagicMock()
         scr.getmaxyx.return_value = (30, 32)
         if peers:
-            P.write_cache("Mio", {"ok": True, "host": "Mio", "sessions": sessions if sessions is not None else [raw()],
+            P.write_cache("Remote", {"ok": True, "host": "Remote", "sessions": sessions if sessions is not None else [raw()],
                                   "fetchedAt": time.time() - cache_kw.get("ago", 0)}, cache_dir=self.cache)
         with patch.object(tui.HubTUI, "_init_colors"), patch("tui.curses.color_pair", side_effect=lambda p: p << 8):
             app = tui.HubTUI(scr, sidebar_only=True, hub_instance=self.hub, caf=MagicMock(),
                              seen_path=str(self.root / "data" / "seen.json"))
         if peers:
-            app._peers_cfg = [MIO]
+            app._peers_cfg = [REMOTE]
             app._peer_cache_dir = self.cache
             app._peer_poller = MagicMock()
             app.refresh_data(force=True, reorder=True)
@@ -77,14 +77,14 @@ class PeersTuiTest(unittest.TestCase):
         app = self.make()
         rows = app._sidebar_display_rows()
         hdr = [r for r in rows if r["kind"] == "header" and r.get("peer")]
-        self.assertEqual([h["label"] for h in hdr], ["Mio"])
+        self.assertEqual([h["label"] for h in hdr], ["Remote"])
         sess = [r for r in rows if r["kind"] == "session" and r["session"].get("_peer")]
         self.assertEqual(len(sess), 1)
         self.assertGreater(rows.index(hdr[0]), -1)
         self.assertIs(rows[-1], sess[-1])
-        self.assertEqual(sess[0]["session"]["id"], f"peer:Mio:claude:{RID}")
+        self.assertEqual(sess[0]["session"]["id"], f"peer:Remote:claude:{RID}")
         texts = " ".join(self.drawn_texts(app))
-        self.assertIn("Mio", texts)
+        self.assertIn("Remote", texts)
         self.assertIn("↗ Remote", texts)
         for line in app.stdscr.addstr.call_args_list:
             a = line.args
@@ -93,12 +93,12 @@ class PeersTuiTest(unittest.TestCase):
 
     def test_stale_header_and_errors(self):
         now = time.time()
-        self.assertEqual(peer_status_label("Mio", {"stale": False}), "Mio")
-        self.assertEqual(peer_status_label("Mio", {"stale": True, "lastGoodAt": now - 180}, now=now), "Mio · offline 3m")
-        self.assertEqual(peer_status_label("Mio", {"stale": True, "error": "timeout"}, now=now), "Mio · timeout")
-        self.assertEqual(peer_status_label("Mio", {"stale": True, "error": "not polled yet"}, now=now), "Mio · connecting")
+        self.assertEqual(peer_status_label("Remote", {"stale": False}), "Remote")
+        self.assertEqual(peer_status_label("Remote", {"stale": True, "lastGoodAt": now - 180}, now=now), "Remote · offline 3m")
+        self.assertEqual(peer_status_label("Remote", {"stale": True, "error": "timeout"}, now=now), "Remote · timeout")
+        self.assertEqual(peer_status_label("Remote", {"stale": True, "error": "not polled yet"}, now=now), "Remote · connecting")
         app = self.make(ago=300)
-        self.assertEqual(app._sidebar_display_rows()[-2]["label"], "Mio · offline 5m")
+        self.assertEqual(app._sidebar_display_rows()[-2]["label"], "Remote · offline 5m")
 
     def test_live_plus_five_recent_nonlive_pinned_first(self):
         now = time.time()
@@ -118,11 +118,11 @@ class PeersTuiTest(unittest.TestCase):
         app.sessions.insert(0, self.local_row())
         peer_idx = next(i for i, s in enumerate(app.sessions) if s.get("_peer"))
         app.selected_idx = peer_idx
-        self.assertEqual(app.current_session()["id"], f"peer:Mio:claude:{LOCAL_ID}")
+        self.assertEqual(app.current_session()["id"], f"peer:Remote:claude:{LOCAL_ID}")
         self.assertNotEqual(app._session_key(app.sessions[peer_idx]), app._session_key(app.sessions[0]))
         self.assertFalse(app.is_session_unread(app.sessions[peer_idx]))
         app.refresh_data(force=True)
-        self.assertEqual(app.current_session()["id"], f"peer:Mio:claude:{LOCAL_ID}")
+        self.assertEqual(app.current_session()["id"], f"peer:Remote:claude:{LOCAL_ID}")
         # Local rows list excludes the peer one even though the raw ids are equal
         local = [r for r in app._local_display_rows() if r["kind"] == "session"]
         self.assertTrue(all(not r["session"].get("_peer") for r in local))
@@ -135,7 +135,7 @@ class PeersTuiTest(unittest.TestCase):
         sel = {}
         with patch.object(app, "_write_active_selection", side_effect=lambda s, **k: sel.update(id=s["id"], **k)):
             app._handle_mouse(parsed_event=(0, 5, list_top + r_idx - app.list_scroll, False))
-        self.assertEqual(sel["id"], f"peer:Mio:claude:{RID}")
+        self.assertEqual(sel["id"], f"peer:Remote:claude:{RID}")
         self.assertTrue(sel["activate_reader"])
         self.assertEqual(app.tmux.calls, [])  # single click never touches tmux
 
@@ -149,7 +149,7 @@ class PeersTuiTest(unittest.TestCase):
             app._handle_mouse(parsed_event=(0, 5, list_top + r_idx - app.list_scroll, False))
         made = [c for c in app.tmux.calls if c[1][:1] == ["new-window"] or (c[1] and c[1][0] == "new-window")]
         self.assertTrue(made, app.tmux.calls)
-        self.assertIn(peer_window_name("Mio", "claude", RID), " ".join(map(str, made[0][1])))
+        self.assertIn(peer_window_name("Remote", "claude", RID), " ".join(map(str, made[0][1])))
 
     def test_single_click_that_opens_a_peer_window_does_not_also_raise_the_reader(self):
         # Two windows asked to show at once fight for focus; local rows pass activate_reader=False when native.
@@ -179,18 +179,18 @@ class PeersTuiTest(unittest.TestCase):
         self.assertIn("Remote work", text)
         self.assertIn("claude", text)
         self.assertIn("/Users/me/proj", text)
-        self.assertIn("Enter opens it on Mio", text)
+        self.assertIn("Enter opens it on Remote", text)
         self.assertEqual(app.user_turns, [])
 
     # --- open on peer -----------------------------------------------------------------------------------------
     def expected_cmd(self):
-        return P.window_command(P.ssh_argv(MIO, P.remote(f"mixhub attach {RID}"), tty=True), "Mio")
+        return P.window_command(P.ssh_argv(REMOTE, P.remote(f"mixhub attach {RID}"), tty=True), "Remote")
 
     def test_enter_creates_window_with_ssh_command(self):
         app = self.make()
         app.selected_idx = next(i for i, s in enumerate(app.sessions) if s.get("_peer"))
-        wname = f"r-Mio-claude-{RID[:12]}"
-        self.assertEqual(peer_window_name("Mio", "claude", RID), wname)
+        wname = f"r-Remote-claude-{RID[:12]}"
+        self.assertEqual(peer_window_name("Remote", "claude", RID), wname)
         app._on_sidebar_selection_changed(activate_live=True)
         news = [c for c in app.tmux.calls if c[1][0] == "new-window"]
         self.assertEqual(len(news), 1)
@@ -202,7 +202,7 @@ class PeersTuiTest(unittest.TestCase):
 
     def test_existing_window_is_focused_not_duplicated(self):
         app = self.make()
-        wname = f"r-Mio-claude-{RID[:12]}"
+        wname = f"r-Remote-claude-{RID[:12]}"
         app.tmux.windows["pool"] = ["reader", wname]
         app.selected_idx = next(i for i, s in enumerate(app.sessions) if s.get("_peer"))
         app._on_sidebar_selection_changed(activate_live=True)
@@ -223,7 +223,7 @@ class PeersTuiTest(unittest.TestCase):
         app = self.make()
         app.selected_idx = next(i for i, s in enumerate(app.sessions) if s.get("_peer"))
         specs = app._sync_preview_focus(app.current_session(), "B", False)
-        self.assertEqual(specs[0], ("Open on Mio", "peer_open", True))
+        self.assertEqual(specs[0], ("Open on Remote", "peer_open", True))
         app._execute_preview_action("peer_open")
         self.assertEqual(len([c for c in app.tmux.calls if c[1][0] == "new-window"]), 1)
 
@@ -233,16 +233,16 @@ class PeersTuiTest(unittest.TestCase):
         with patch("tui.shutil.which", side_effect=lambda b: "/bin/" + b):
             app._new_session_items_cache = None
             keys = [r[0] for r in app.menu_session_items()]
-            self.assertEqual(keys[0], "target")  # the per-agent "<Agent> on Mio" rows are gone: one target row instead
+            self.assertEqual(keys[0], "target")  # the per-agent "<Agent> on Remote" rows are gone: one target row instead
             self.assertFalse([k for k in keys if k.startswith("peer-new:")])
-            app.set_new_target("Mio")
+            app.set_new_target("Remote")
             app._launch_new_agent_session("codex")
         news = [c for c in app.tmux.calls if c[1][0] == "new-window"]
         self.assertEqual(len(news), 1)
         argv = news[0][1]
-        self.assertRegex(argv[4], r"^r-Mio-new-\d+$")
+        self.assertRegex(argv[4], r"^r-Remote-new-\d+$")
         folder = shlex.quote(app._short_folder(app._new_session_folder()))  # the folder the card shows
-        self.assertEqual(argv[5], P.window_command(P.ssh_argv(MIO, P.remote(f"mixhub new codex --cwd {folder} --attach"), tty=True), "Mio"))
+        self.assertEqual(argv[5], P.window_command(P.ssh_argv(REMOTE, P.remote(f"mixhub new codex --cwd {folder} --attach"), tty=True), "Remote"))
 
     # --- no peers ---------------------------------------------------------------------------------------------
     def test_no_peers_changes_nothing(self):

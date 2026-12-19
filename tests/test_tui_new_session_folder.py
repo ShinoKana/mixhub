@@ -54,7 +54,7 @@ class FolderTest(unittest.TestCase):
 
     def test_recent_order_dedupe_cap_and_home(self):
         rows = [self.srow(1, self.dirs[0], 50), self.srow(2, self.dirs[1], 10), self.srow(3, self.dirs[0], 5),
-                self.srow(4, "/nope/missing", 1), self.srow(5, HOME, 2), self.srow(6, self.dirs[2], 20, _peer={"name": "Mio"})]
+                self.srow(4, "/nope/missing", 1), self.srow(5, HOME, 2), self.srow(6, self.dirs[2], 20, _peer={"name": "Remote"})]
         app = self.app_with(rows)
         self.assertEqual(app.recent_folders(), [self.dirs[0], self.dirs[1], HOME])
         many = []
@@ -95,29 +95,29 @@ class FolderTest(unittest.TestCase):
         app = self.app_with([self.srow(1, self.dirs[0], 5)], peers=True)
         app._new_folder = HOME + "/smc-gone"
         with patch("subprocess.run") as run, patch.object(app, "_open_peer_window", return_value=True) as opn:
-            app._launch_new_agent_session("peer-new:Mio:claude")
+            app._launch_new_agent_session("peer-new:Remote:claude")
         run.assert_not_called()
         import shlex
         argv = opn.call_args.args[1]
-        self.assertIn("mio", argv)
+        self.assertIn("remote", argv)
         inner = shlex.split(argv[-1])[-1]  # what the peer's login shell runs
         self.assertEqual(shlex.split(inner), ["mixhub", "new", "claude", "--cwd", "~/smc-gone", "--attach"])
         self.assertIsNone(app._new_folder)
 
     def test_peer_launch_uses_the_folder_the_label_shows(self):
-        # The card says `in <folder>`; the session on Mio must start there, chosen or not.
+        # The card says `in <folder>`; the session on Remote must start there, chosen or not.
         app = self.app_with([self.srow(1, HOME, 5)], peers=True)
         app.selected_idx = 0
         self.assertEqual(app.new_folder_label(), "in ~ ▾")
         with patch.object(app, "_open_peer_window", return_value=True) as opn:
-            app._launch_new_agent_session("peer-new:Mio:claude")
+            app._launch_new_agent_session("peer-new:Remote:claude")
         import shlex
         inner = shlex.split(opn.call_args.args[1][-1])[-1]
         self.assertEqual(shlex.split(inner), ["mixhub", "new", "claude", "--cwd", "~", "--attach"])
         app = self.app_with([self.srow(1, self.dirs[0], 5)], peers=True)
         app.selected_idx = 0
         with patch.object(app, "_open_peer_window", return_value=True) as opn:
-            app._launch_new_agent_session("peer-new:Mio:claude")
+            app._launch_new_agent_session("peer-new:Remote:claude")
         self.assertIn(self.dirs[0], opn.call_args.args[1][-1])
 
 

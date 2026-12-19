@@ -1,6 +1,6 @@
 """The other machine(s): read their session list over ssh, cached, never blocking the UI.
 
-Preferences: `"peers": [{"name": "Mio", "ssh": "mio"}]` (ssh host alias; key-based login, no prompts).
+Preferences: `"peers": [{"name": "Remote", "ssh": "remote"}]` (ssh host alias; key-based login, no prompts).
 A background poller runs `mixhub ls --json` on each peer and writes `<state>/peers/<name>.json`;
 the sidebar and the web only ever read that cache (`read_cached`).
 """

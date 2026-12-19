@@ -271,21 +271,21 @@ def test_round_trip_back_to_original_machine(world):
     write(source, ".env", "SECRET=1\n")
     dirty_source(source)
     target = tmp / "dst" / "repo"
-    gc.pack(source, tmp / "b1", to="mio")
+    gc.pack(source, tmp / "b1", to="remote")
     assert gc.apply(tmp / "b1", target)["ok"]
     # work on the other machine: edit, delete a carried untracked file, add a new untracked one
-    write(target, "c.txt", "edited on mio\n")
+    write(target, "c.txt", "edited on remote\n")
     os.remove(target / "u.txt")
-    write(target, "mio_new.txt", "n\n")
+    write(target, "remote_new.txt", "n\n")
     gc.pack(target, tmp / "b2", to="macbook")
     res = gc.apply(tmp / "b2", source)
     assert res["ok"] and res["recoveryStash"]
     assert gc.fingerprint(source) == gc.fingerprint(target)
-    assert (source / "c.txt").read_text() == "edited on mio\n"
-    assert not (source / "u.txt").exists() and (source / "mio_new.txt").exists()
+    assert (source / "c.txt").read_text() == "edited on remote\n"
+    assert not (source / "u.txt").exists() and (source / "remote_new.txt").exists()
     assert (source / "node_modules/pkg/i.js").exists() and (source / ".env").read_text() == "SECRET=1\n"
     msg = g(source, "stash", "list")
-    assert "stale copy sent to mio" in msg
+    assert "stale copy sent to remote" in msg
     assert g(source, "show", "stash@{0}^3:u.txt") == "untracked"  # old copy (untracked part) is in the stash
     assert g(source, "show", "stash@{0}:c.txt") == "unstaged change" or "unstaged change" in g(source, "diff", "stash@{0}^1", "stash@{0}")
 
@@ -294,9 +294,9 @@ def test_round_trip_refused_if_copy_changed_after_sending(world):
     tmp, origin, source = world
     dirty_source(source)
     target = tmp / "dst" / "repo"
-    gc.pack(source, tmp / "b1", to="mio")
+    gc.pack(source, tmp / "b1", to="remote")
     gc.apply(tmp / "b1", target)
-    write(target, "c.txt", "mio\n")
+    write(target, "c.txt", "remote\n")
     gc.pack(target, tmp / "b2", to="macbook")
     write(source, "c.txt", "edited again on the source after sending\n")
     before = gc.fingerprint(source)
@@ -465,13 +465,13 @@ def test_round_trip_untracked_edited_on_other_machine(world):
     tmp, origin, source = world
     dirty_source(source)
     target = tmp / "dst" / "repo"
-    gc.pack(source, tmp / "b1", to="mio")
+    gc.pack(source, tmp / "b1", to="remote")
     assert gc.apply(tmp / "b1", target)["ok"]
-    write(target, "u.txt", "edited on mio\n")
+    write(target, "u.txt", "edited on remote\n")
     gc.pack(target, tmp / "b2", to="macbook")
     res = gc.apply(tmp / "b2", source)
     assert res["ok"] and res["recoveryStash"]
-    assert (source / "u.txt").read_text() == "edited on mio\n"
+    assert (source / "u.txt").read_text() == "edited on remote\n"
     assert gc.fingerprint(source) == gc.fingerprint(target)
     assert g(source, "show", "stash@{0}^3:u.txt") == "untracked"
 
@@ -517,7 +517,7 @@ def test_stale_copy_not_stashed_when_branch_diverges(world):
     tmp, origin, source = world
     dirty_source(source)
     target = tmp / "dst" / "repo"
-    gc.pack(source, tmp / "b1", to="mio")
+    gc.pack(source, tmp / "b1", to="remote")
     gc.apply(tmp / "b1", target)
     # on the other machine the branch is rewound and given a different commit: not a descendant of the source's main
     g(target, "stash", "-u", "-q", check=False)
@@ -554,16 +554,16 @@ def test_final_fingerprint_mismatch_is_set_aside(world, monkeypatch):
 
 
 def test_second_carry_the_same_way_replaces_a_copy_untouched_since_it_arrived(world):
-    # A -> B, more work on A, A -> B again: Mio's copy is only what arrived last time.
+    # A -> B, more work on A, A -> B again: Remote's copy is only what arrived last time.
     tmp, origin, source = world
     dirty_source(source)
     target = tmp / "dst" / "repo"
-    gc.pack(source, tmp / "b1", to="mio")
+    gc.pack(source, tmp / "b1", to="remote")
     assert gc.apply(tmp / "b1", target)["ok"]
     write(source, "more.txt", "later work\n")
     commit(source, "later")
     write(source, "u.txt", "edited again on the source\n")
-    gc.pack(source, tmp / "b2", to="mio")
+    gc.pack(source, tmp / "b2", to="remote")
     res = gc.apply(tmp / "b2", target)
     assert res["ok"] and res["recoveryStash"], res
     assert gc.fingerprint(target) == gc.fingerprint(source)
@@ -573,14 +573,14 @@ def test_copy_changed_after_it_arrived_is_still_refused(world):
     tmp, origin, source = world
     dirty_source(source)
     target = tmp / "dst" / "repo"
-    gc.pack(source, tmp / "b1", to="mio")
+    gc.pack(source, tmp / "b1", to="remote")
     assert gc.apply(tmp / "b1", target)["ok"]
-    write(target, "u.txt", "work done on mio\n")
+    write(target, "u.txt", "work done on remote\n")
     write(source, "u.txt", "different work on the source\n")
-    gc.pack(source, tmp / "b2", to="mio")
+    gc.pack(source, tmp / "b2", to="remote")
     with pytest.raises(gc.CarryError, match="differ"):
         gc.apply(tmp / "b2", target)
-    assert (target / "u.txt").read_text() == "work done on mio\n"
+    assert (target / "u.txt").read_text() == "work done on remote\n"
 
 
 # ---- self-sufficient carry: the destination never touches the network ----

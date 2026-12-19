@@ -1,4 +1,4 @@
-"""New-session target: `[ Mio ✓ ]  [ Local ]` chips on the card, default_peer, Home LAUNCH, offline peer, section order."""
+"""New-session target: `[ Remote ✓ ]  [ Local ]` chips on the card, default_peer, Home LAUNCH, offline peer, section order."""
 import os
 import sys
 import time
@@ -57,13 +57,13 @@ class DefaultTargetTest(unittest.TestCase):
         rows = app.menu_session_items()
         self.assertEqual(rows[0][0], "target")
         self.assertEqual(rows[-1][0], "folder")
-        self.assertFalse([r for r in rows if " on Mio" in r[1] or r[0].startswith("peer-new:")])
+        self.assertFalse([r for r in rows if " on Remote" in r[1] or r[0].startswith("peer-new:")])
 
     def test_labels_and_default_preselect(self):
         app = self.make()
-        self.assertEqual(app.menu_session_items()[0][1], "[ Mio ]  [ Local ✓ ]")  # no default_peer: Local
-        app = self.make(default="Mio")
-        self.assertEqual(app.menu_session_items()[0][1], "[ Mio ✓ ]  [ Local ]")
+        self.assertEqual(app.menu_session_items()[0][1], "[ Remote ]  [ Local ✓ ]")  # no default_peer: Local
+        app = self.make(default="Remote")
+        self.assertEqual(app.menu_session_items()[0][1], "[ Remote ✓ ]  [ Local ]")
         app = self.make(default="Nobody")  # not a configured peer: Local
         self.assertEqual(app.new_target(), "")
 
@@ -75,21 +75,21 @@ class DefaultTargetTest(unittest.TestCase):
         self.assertEqual((local, peer), (["claude"], []))
 
     def test_click_local_then_agent_launches_local(self):
-        app = self.make(default="Mio")
+        app = self.make(default="Remote")
         app._new_session_menu = True
         self.click_row(app, "target", x=self.chip_x(app, ""))
         self.assertTrue(app._new_session_menu)  # the card stays open
         self.assertEqual(app.new_target(), "")
-        self.assertEqual(app.menu_session_items()[0][1], "[ Mio ]  [ Local ✓ ]")
+        self.assertEqual(app.menu_session_items()[0][1], "[ Remote ]  [ Local ✓ ]")
         with patch.object(app, "_show_new_hubpool_window") as show, patch.object(app, "_launch_peer_new") as pn:
             self.click_row(app, "codex")
         show.assert_called_once()
         self.assertEqual(show.call_args.args[0], "codex")
         pn.assert_not_called()
-        self.assertEqual(app.new_target(), "Mio")  # one launch only: back to the default
+        self.assertEqual(app.new_target(), "Remote")  # one launch only: back to the default
 
     def test_untouched_default_peer_launches_on_peer_with_folder(self):
-        app = self.make(default="Mio")
+        app = self.make(default="Remote")
         app._new_session_menu = True
         folder = os.path.expanduser("~")
         app._new_folder = folder
@@ -99,50 +99,50 @@ class DefaultTargetTest(unittest.TestCase):
         show.assert_not_called()
         new = [c for c in app.tmux.calls if c[1][0] == "new-window"]
         self.assertEqual(len(new), 1)
-        self.assertRegex(new[0][1][4], r"^r-Mio-new-\d+$")
-        want = _tp.P.window_command(_tp.P.ssh_argv(_tp.MIO, _tp.P.remote("mixhub new claude --cwd '~' --attach"), tty=True), "Mio")
+        self.assertRegex(new[0][1][4], r"^r-Remote-new-\d+$")
+        want = _tp.P.window_command(_tp.P.ssh_argv(_tp.REMOTE, _tp.P.remote("mixhub new claude --cwd '~' --attach"), tty=True), "Remote")
         self.assertEqual(new[0][1][5], want)  # the folder the card shows
 
     def test_choose_peer_when_default_local(self):
         app = self.make()
         app._new_session_menu = True
-        self.click_row(app, "target", x=self.chip_x(app, "Mio"))
+        self.click_row(app, "target", x=self.chip_x(app, "Remote"))
         local, peer = self.launch(app, "agy")
-        self.assertEqual((local, peer), ([], ["peer-new:Mio:agy"]))
+        self.assertEqual((local, peer), ([], ["peer-new:Remote:agy"]))
         self.assertEqual(app.new_target(), "")
 
     def test_peer_target_hides_agents_it_cannot_start(self):
-        app = self.make(default="Mio")
+        app = self.make(default="Remote")
         keys = [r[0] for r in app.menu_session_items()]
         self.assertNotIn("opencode", keys)
         app.set_new_target("")
         self.assertIn("opencode", [r[0] for r in app.menu_session_items()])
 
     def test_keyboard_enter_and_digits_use_target(self):
-        app = self.make(default="Mio")
+        app = self.make(default="Remote")
         local, peer = self.launch(app, "claude")  # what Enter / `1` / `c` dispatch to
-        self.assertEqual((local, peer), ([], ["peer-new:Mio:claude"]))
+        self.assertEqual((local, peer), ([], ["peer-new:Remote:claude"]))
         app.cycle_new_target()  # `t`
         self.assertEqual(app.new_target(), "")
         app.cycle_new_target()
-        self.assertEqual(app.new_target(), "Mio")
+        self.assertEqual(app.new_target(), "Remote")
 
     def test_card_reopen_resets_choice(self):
-        app = self.make(default="Mio")
+        app = self.make(default="Remote")
         app.set_new_target("")
         app._note_sidebar_popover_opened("new_session")
-        self.assertEqual(app.new_target(), "Mio")
+        self.assertEqual(app.new_target(), "Remote")
         app.set_new_target("")
         app._new_session_menu = True
         app._dismiss_sidebar_popovers()
-        self.assertEqual(app.new_target(), "Mio")
+        self.assertEqual(app.new_target(), "Remote")
 
     # --- offline ---------------------------------------------------------------------------------------------------
     def test_offline_peer_says_so_and_starts_nothing(self):
-        app = self.make(default="Mio", ago=600)
+        app = self.make(default="Remote", ago=600)
         local, peer = self.launch(app, "claude")
         self.assertEqual((local, peer), ([], []))
-        self.assertEqual(app.status_msg, "Mio is offline; pick Local to start here")
+        self.assertEqual(app.status_msg, "Remote is offline; pick Local to start here")
         self.assertEqual([c for c in app.tmux.calls if c[1][0] == "new-window"], [])
         app.set_new_target("")
         local, _ = self.launch(app, "claude")
@@ -150,7 +150,7 @@ class DefaultTargetTest(unittest.TestCase):
 
     # --- Home LAUNCH -------------------------------------------------------------------------------------------------
     def test_home_launch_uses_target(self):
-        app = self.make(default="Mio")
+        app = self.make(default="Remote")
         app.selected_idx = -1
         app._welcome_launchpad_rects = []
         with patch("tui.curses.color_pair", side_effect=lambda p: p << 8):
@@ -160,7 +160,7 @@ class DefaultTargetTest(unittest.TestCase):
         self.assertNotIn("opencode", keys)
         self.assertIn("target", keys)
         local, peer = self.launch(app, "claude")
-        self.assertEqual((local, peer), ([], ["peer-new:Mio:claude"]))
+        self.assertEqual((local, peer), ([], ["peer-new:Remote:claude"]))
         app.set_new_target("")
         app._welcome_launchpad_rects = []
         with patch("tui.curses.color_pair", side_effect=lambda p: p << 8):
@@ -185,16 +185,16 @@ class DefaultTargetTest(unittest.TestCase):
                "updatedAt": now - 99999}
         app.sessions = [live, old] + [s for s in app.sessions if s.get("_peer")]
         keys = [r["key"] for r in app._sidebar_display_rows() if r["kind"] == "header"]
-        self.assertEqual(keys, ["active", "peer:Mio", "recent"])
+        self.assertEqual(keys, ["active", "peer:Remote", "recent"])
 
     def test_peer_section_last_without_recent_and_no_peers_unchanged(self):
         app = self.make()
         app.sessions = [self.h.local_row()] + [s for s in app.sessions if s.get("_peer")]
         keys = [r["key"] for r in app._sidebar_display_rows() if r["kind"] == "header"]
-        self.assertEqual(keys[-1], "peer:Mio")
+        self.assertEqual(keys[-1], "peer:Remote")
         app = self.make(peers=False)
         app.sessions = [self.h.local_row()]
-        self.assertNotIn("peer:Mio", [r.get("key") for r in app._sidebar_display_rows()])
+        self.assertNotIn("peer:Remote", [r.get("key") for r in app._sidebar_display_rows()])
 
 
 if __name__ == "__main__":

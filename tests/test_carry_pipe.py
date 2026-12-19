@@ -37,7 +37,7 @@ def reg(name, data=b"x"):
 def test_round_trip_through_pipes(world):
     tmp, origin, source = world
     dirty_source(source)
-    p = mixhub("carry", "pack", str(source), "--to", "mio")
+    p = mixhub("carry", "pack", str(source), "--to", "remote")
     assert p.returncode == 0, p.stderr
     target = tmp / "dst" / "repo"
     a = mixhub("carry", "apply", str(target), "--json", input=p.stdout)
@@ -115,7 +115,7 @@ def test_have_and_pack_have_through_pipes(world):
     gone = mixhub("carry", "have", str(tmp / "nope"), "--json")
     assert json.loads(gone.stdout)["exists"] is False
     origin.rename(tmp / "origin.gone")
-    p = mixhub("carry", "pack", str(source), "--to", "mio", "--have", ",".join(info["commits"]))
+    p = mixhub("carry", "pack", str(source), "--to", "remote", "--have", ",".join(info["commits"]))
     assert p.returncode == 0, p.stderr
     a = mixhub("carry", "apply", str(target), "--json", input=p.stdout)
     assert a.returncode == 0, a.stderr
