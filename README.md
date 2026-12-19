@@ -33,7 +33,7 @@ What it does:
 - Shows 5-hour and weekly quota for each agent at the bottom of the sidebar.
 - Rings the terminal when a session finishes or starts waiting while you're elsewhere.
 
-What it doesn't do: it doesn't create worktrees or touch git, doesn't patch the agents, and doesn't send anything off your machine unless you set up a notification channel (otherwise the only network call is a daily update check, which you can turn off). It uses its own private tmux servers, so your own tmux config and sessions are left alone.
+What it doesn't do: it doesn't create worktrees, commit or push, doesn't patch the agents, and doesn't send anything off your machine unless you set up a notification channel or a second machine (otherwise the only network call is a daily update check, which you can turn off). It uses its own private tmux servers, so your own tmux config and sessions are left alone.
 
 ## Similar tools
 
@@ -49,7 +49,7 @@ What it doesn't do: it doesn't create worktrees or touch git, doesn't patch the 
 
 – means the project's docs don't say.
 
-MixHub's difference is the combination: sessions from several vendors, including ones started in other terminals, with each vendor's quota in one place. If you only use Claude Code, Agent View is built in. If you want a git worktree per task, claude-squad and ccmanager make one for you (agent-deck optionally); MixHub doesn't touch git.
+MixHub's difference is the combination: sessions from several vendors, including ones started in other terminals, with each vendor's quota in one place. If you only use Claude Code, Agent View is built in. If you want a git worktree per task, claude-squad and ccmanager make one for you (agent-deck optionally); MixHub never commits or pushes.
 
 ## Install
 

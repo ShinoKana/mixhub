@@ -11,8 +11,19 @@ import time
 from mixhub.hub.shell import _DEFAULT_RUN, run
 from mixhub.hub.util import read_json, stamp
 from mixhub.i18n import t
-from mixhub.proc.guard import safe_kill_process, verify_process_identity
-from mixhub.proc.identity import ProcessIdentity
+from mixhub.proc.guard import inspect_live_process, safe_kill_process, verify_process_identity
+
+
+def _pid_exists(pid) -> bool:
+    """False only when the kernel says there is no such process; any doubt counts as still there."""
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, ValueError, TypeError):
+        return True
+    return True
+from mixhub.proc.identity import ProcessIdentity, parse_lstart_epoch
 from mixhub.proc.tree import parse_ps_snapshot
 
 
@@ -24,6 +35,7 @@ class LifecycleMixin:
         "proc_table_unreadable": "Could not read the process table, so nothing was put to sleep",
         "identity_changed": "A process is no longer the one MixHub started; nothing was stopped",
         "kill_window_failed": "Could not close the session's tmux window; nothing was recorded",
+        "pid_gone": "That process is gone (the session may have been resumed); nothing was put to sleep",
         "still_running": "The process did not exit; the session was not put to sleep",
     }
 
@@ -119,16 +131,32 @@ class LifecycleMixin:
                 return fail("kill_window_failed")
 
         # 4. Stop the processes, then confirm they are gone.
+        # `safe_kill_process` is False for a refused signal, an exited process and an error alike, so its result says
+        # nothing about whether the process is gone: wait on every pid and confirm absence by identity.
         remaining = []
         for p in processes:
-            if safe_kill_process(ident_by_pid[p["pid"]], signal.SIGTERM, kill_fn=os.kill):
-                remaining.append(p["pid"])
+            safe_kill_process(ident_by_pid[p["pid"]], signal.SIGTERM, kill_fn=os.kill)
+            remaining.append(p["pid"])
+
+        def same_start(a, b):
+            ea, eb = parse_lstart_epoch(str(a).split()), parse_lstart_epoch(str(b).split())
+            return ea == eb if ea is not None and eb is not None else str(a) == str(b)
+
+        def still_alive(pid):
+            ident = ident_by_pid[pid]
+            for q in self.processes():
+                if q["pid"] == pid and (not q.get("start_time") or same_start(q["start_time"], ident.start_time)):
+                    return True
+            live = inspect_live_process(pid)
+            if live is not None:
+                return same_start(live[0], ident.start_time)
+            # `ps` found nothing or timed out: only the kernel's "no such process" counts as gone
+            return _pid_exists(pid)
 
         def wait_gone(pids):
             deadline = time.monotonic() + 1.5
             while pids and time.monotonic() < deadline:
-                alive = {q["pid"] for q in self.processes()}
-                pids = [pid for pid in pids if pid in alive]
+                pids = [pid for pid in pids if still_alive(pid)]
                 if pids:
                     time.sleep(0.1)
             return pids

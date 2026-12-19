@@ -386,7 +386,10 @@ class DrawMixin:
                 is_wait = (not is_working_now) and s_state in ("wait_input", "wait")
                 is_unread = False if (is_sel or is_working_now) else self.is_session_unread(s)
                 row_layout_fn = render_sidebar_row_cells if is_legacy_single_mock else layout_sidebar_row_32
-                cells = row_layout_fn(s, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
+                # Peer rows read as remote: `↗` before the title (same layout, state glyph and age as local rows)
+                row_src = {**s, "title": "↗ " + str(s.get("title") or "")} if s.get("_peer") else (
+                    {**s, "title": "→ " + str(s.get("title") or "")} if self.moved_peer_of(s) else s)
+                cells = row_layout_fn(row_src, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
                 # Right-hand timestamp color priority (legacy single mock keeps amber `P_WAIT | A_BOLD`).
                 # Otherwise 5-state zero-bold Morandi palette on `age_col` via `STATE_AGE_COLOR` (NEVER `A_BOLD`):
                 # 1) wait_input: warm sand yellow 180 (P_STAT_T3, stays 180 when selected);
@@ -446,7 +449,7 @@ class DrawMixin:
                     age_x = cells["age_x"]
                     is_pinned = bool(s.get("pinned"))
                     if show_row_actions:
-                        pin_sym = "★" if is_pinned else "☆"
+                        pin_sym = "↗" if s.get("_peer") else ("★" if is_pinned else "☆")
                         pin_hov = hy == ry and (hx >= age_x + 1)
                         if is_legacy_single_mock and not pin_hov:
                             act_attr = (
@@ -484,9 +487,10 @@ class DrawMixin:
 
             # `New Session` primary agent card (`✎  New session` or `n`); ` ✎ ` stays boxed beside the card
             if getattr(self, "_new_session_menu", False) and left_w >= 20:
-                new_items = [(k, lbl, rp, sp, "") for k, lbl, rp, sp in self.new_session_items()]
+                new_items = [(k, lbl, rp, sp, "") for k, lbl, rp, sp in self.menu_session_items()]
                 ncard_y = self.NEW_SESSION_CARD_Y
-                self._draw_sidebar_popover_card(ncard_y, pop_x, pop_w, "New Session", new_items, hx, hy, left_w)
+                nw = self.new_card_w()
+                self._draw_sidebar_popover_card(ncard_y, self._popover_card_x(left_w, nw), nw, "New Session", new_items, hx, hy, left_w)
                 try:
                     self.stdscr.addstr(ncard_y, 1, " ✎ ", curses.color_pair(P_USER_BOX) | curses.A_BOLD)
                 except curses.error:

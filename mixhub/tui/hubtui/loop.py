@@ -551,6 +551,7 @@ class EventLoopMixin:
                         continue
                     if getattr(self, "_new_session_menu", False):
                         self._new_session_menu = False
+                        self._new_target = None
                         continue
                     if getattr(self, "_relay_menu", False):
                         self._relay_menu = False
@@ -600,7 +601,12 @@ class EventLoopMixin:
                         ord("d"): "deepseek", ord("D"): "deepseek",
                         10: "claude", 13: "claude",
                     }
-                    shown = [row[0] for row in self.new_session_items()]
+                    shown = [row[0] for row in self.menu_session_items() if row[0] != "target"]
+                    if ch == ord("t") and self._peer_cfg() and not getattr(self, "_folder_menu", False):
+                        self.cycle_new_target()  # `t`: next machine, card stays open
+                        continue
+                    if getattr(self, "_folder_menu", False):  # the folder list: digits pick, anything else closes
+                        new_key_map = {}
                     if ord("1") <= ch <= ord("9"):  # digits follow the rows actually shown
                         new_key_map.pop(ch, None)
                         if ch - ord("1") < len(shown):
@@ -610,6 +616,8 @@ class EventLoopMixin:
                         self._launch_new_agent_session(new_key_map[ch])
                         continue
                     self._new_session_menu = False
+                    self._folder_menu = False
+                    self._new_target = None
                     continue
 
                 if getattr(self, "_relay_menu", False):

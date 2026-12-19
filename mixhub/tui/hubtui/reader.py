@@ -37,6 +37,12 @@ class ReaderMixin:
             return []
 
         box_w = max(24, pane_w - 2)
+        if s.get("_peer"):
+            self.user_turns = []
+            self.is_tail_truncated = False
+            self.loaded_key = ("peer", s["id"], round(s.get("updatedAt", 0), 1), box_w)
+            self.rendered_lines = self.peer_preview_lines(s, box_w)
+            return self.rendered_lines
         body_w = box_w
         tail_limit = self._current_tail_bytes()
         key = (
@@ -47,6 +53,7 @@ class ReaderMixin:
             box_w,
             self.expand_tools,
             tail_limit,
+            self.moved_peer_of(s),
         )
         if self.loaded_key == key:
             return self.rendered_lines
@@ -79,8 +86,13 @@ class ReaderMixin:
             live_tag = f"  ·  {sym} asleep"
         title_str = disp_trunc(s.get("title") or "", box_w)
         meta_str = disp_trunc(f"{s['tool']} · {s.get('shortCwd','')} · {s['id'][:8]}{live_tag}", box_w)
+        moved_to_peer = self.moved_peer_of(s)
+        if moved_to_peer:
+            meta_str = disp_trunc(f"{s['tool']} · {s.get('shortCwd','')} · {s['id'][:8]}  ·  → {moved_to_peer}", box_w)
         lines.append(("heading", title_str))
         lines.append(("meta", meta_str))
+        if moved_to_peer:
+            lines.append(("dim", disp_trunc(f"Moved to {moved_to_peer}", box_w)))
         if is_trunc:
             kb_label = f"{tail_limit // 1024}KB" if tail_limit else "full"
             lines.append(("dim", disp_trunc(f"↑ Last {kb_label} shown — scroll up for earlier history", box_w)))
@@ -376,6 +388,10 @@ class ReaderMixin:
         s = self.current_session()
         if not s:
             return False
+        if action_key in ("peer_bring", "moved_open", "moved_back") or action_key.startswith("move_to:"):
+            return self.run_move_action(s, action_key)
+        if s.get("_peer") and action_key not in ("home", "back"):
+            return self.open_peer_session(s)
         if action_key == "home":
             self.selected_idx = -1
             self.loaded_key = None

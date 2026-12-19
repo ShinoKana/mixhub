@@ -95,7 +95,7 @@ class HomeMixin:
         compact_mode = total_triage >= 5
         avail_h = max(8, bottom_y - top_y)
         # Wide enough for the LAUNCH row (label + every `[ + Agent ]`), so it never runs past the divider lines
-        launch_w = 10 + sum(disp_width(self._launch_label(row[0], row[1])) + 3 for row in self.new_session_items()) - 3
+        launch_w = 10 + sum(disp_width(self._launch_label(row[0], row[1])) + 3 for row in self.launchable_items()) - 3
         box_w = min(max(60, launch_w), max(24, right_w - 8))
         pad_x = right_x + max(2, (right_w - box_w) // 2)
         if not compact_mode:
@@ -250,7 +250,7 @@ class HomeMixin:
                 # Hover keeps the brand foreground (`P_AGENT_*_SEL`: brand fg on the bg 237 hover box)
                 # Same agents and order as `✎ New session`
                 specs = [(key, self._launch_label(key, name), pair, sel_pair)
-                         for key, name, pair, sel_pair in self.new_session_items()]
+                         for key, name, pair, sel_pair in self.launchable_items()]
                 if getattr(self, "_no_agent_cli", False):
                     specs = []
                     hint = "No agent CLI found: install Claude Code, Codex, Gemini CLI or OpenCode"
@@ -266,5 +266,20 @@ class HomeMixin:
                     self.stdscr.addstr(launch_y, bx, lbl, battr)
                     self._welcome_launchpad_rects.append((tkey, launch_y, bx, bx + bw))
                     bx += bw + gap
+                if specs:
+                    flbl = self.new_folder_label()
+                    fw = disp_width(flbl)
+                    if bx + fw < right_x + right_w:
+                        is_fhov = (hy == launch_y) and (bx <= hx < bx + fw)
+                        self.stdscr.addstr(launch_y, bx, flbl, curses.color_pair(P_USER_BOX if is_fhov else P_META))
+                        self._welcome_launchpad_rects.append(("folder", launch_y, bx, bx + fw))
+                        bx += fw + gap
+                    if self._peer_cfg():  # `on Mio` / `on Local`: click cycles the machine the buttons start on
+                        tlbl = f"on {self.new_target() or 'Local'}"
+                        tw = disp_width(tlbl)
+                        if bx + tw < right_x + right_w:
+                            is_thov = (hy == launch_y) and (bx <= hx < bx + tw)
+                            self.stdscr.addstr(launch_y, bx, tlbl, curses.color_pair(P_USER_BOX if is_thov else P_META))
+                            self._welcome_launchpad_rects.append(("target", launch_y, bx, bx + tw))
         except curses.error:
             pass

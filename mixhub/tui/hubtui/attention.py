@@ -143,7 +143,7 @@ class AttentionMixin:
         newer than both `bootstrapAt` (launch baseline) and the user's last `seenAt` timestamp for `s`.
         Sessions currently `working` do not show an unread dot (their glyph already indicates work).
         """
-        if not s or str(s.get("id", "")).startswith("new-") or s.get("synthetic"):
+        if not s or str(s.get("id", "")).startswith("new-") or s.get("synthetic") or s.get("_peer"):
             return False
         # The session currently open in the preview is being read right now: never unread.
         if 0 <= self.selected_idx < len(self.sessions) and self.sessions[self.selected_idx].get("id") == s.get("id"):

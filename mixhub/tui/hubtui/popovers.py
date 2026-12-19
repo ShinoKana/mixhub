@@ -79,6 +79,8 @@ class PopoversMixin:
     def _dismiss_sidebar_popovers(self) -> bool:
         """Close every floating sidebar popover (`✎ New Session`, `mixhub ▾`, `⇄ Relay To`). True if any was open."""
         was_open = self._any_sidebar_popover_open()
+        if getattr(self, "_new_session_menu", False):
+            self._new_target = None
         self._new_session_menu = False
         self.provider_dropdown_open = False
         if self.sidebar_only and getattr(self, "_relay_menu", False):
@@ -95,6 +97,9 @@ class PopoversMixin:
         """
         if kind != "new_session":
             self._new_session_menu = False
+        else:
+            self._folder_menu = False
+            self._new_target = None  # the machine is picked afresh each time the card opens
         if kind != "provider":
             self.provider_dropdown_open = False
         if kind != "relay" and getattr(self, "_relay_menu", False):
@@ -206,8 +211,8 @@ class PopoversMixin:
             self.selected_idx = -1
         self._dirty = True
 
-    def _popover_card_x(self, left_w: int) -> int:
-        return popover_card_x(left_w, self.POPOVER_W)
+    def _popover_card_x(self, left_w: int, width: int | None = None) -> int:
+        return popover_card_x(left_w, self.POPOVER_W if width is None else width)
 
     def _relay_to_card_y(self, list_top: int, list_bottom: int) -> int:
         return relay_to_card_y(list_top, list_bottom, len(self.RELAY_TO_ITEMS))

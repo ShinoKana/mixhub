@@ -16,4 +16,9 @@ def run_doctor(argv):
     return main(argv)
 
 
-__all__ = ["run_doctor", "run_notify", "run_sync_rules"]
+def run_carry(argv):
+    from mixhub.move.git_carry import main
+    return main(argv)
+
+
+__all__ = ["run_carry", "run_doctor", "run_notify", "run_sync_rules"]

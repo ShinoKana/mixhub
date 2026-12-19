@@ -83,6 +83,15 @@ class SelectionSyncMixin:
     def _adopt_reader_selection(self, sel: dict) -> None:
         """Load just the requested session; a reader never needs a process or transcript inventory."""
         sid, tool = str(sel.get("id") or ""), str(sel.get("tool") or "")
+        if sid.startswith("peer:"):
+            peer_row = next((r for r in self._peer_session_rows() if r["id"] == sid), None)
+            if peer_row:
+                self.sessions = [peer_row]
+                self.selected_idx = 0
+                self.loaded_key = None
+                self.tail_step_idx = 0
+                self.msg_scroll = 999999
+                return
         meta = self.hub.get_lightweight_session_meta(tool, sid)
         s = dict(meta) if isinstance(meta, dict) else {
             "id": sid, "tool": tool or "claude", "title": sel.get("title") or sid[:12],
@@ -102,6 +111,16 @@ class SelectionSyncMixin:
     def _on_sidebar_selection_changed(self, activate_live: bool = False) -> bool:
         """Select an existing CLI or ask the reader to draw a preview before showing it."""
         s = self.current_session()
+        if s and s.get("_peer"):
+            # Peer row, same entry flow as local rows: running in the peer's pool → a click shows its CLI;
+            # otherwise the reader shows its card and Enter / double-click / the pill opens it there.
+            in_peer_pool = bool(s.get("isLive") and (s.get("_peer") or {}).get("inMixHubWindow"))
+            # Like local rows: raise the reader only when no CLI window is about to be shown (both would fight for focus)
+            self._write_active_selection(s, activate_reader=not (activate_live or in_peer_pool))
+            if activate_live or in_peer_pool:
+                return self.open_peer_session(s)
+            self._active_hubpool_win = "reader"
+            return True
         if not os.environ.get("TMUX"):
             self._write_active_selection(s, activate_reader=True)
             return False

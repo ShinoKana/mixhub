@@ -31,6 +31,9 @@ class SessionActionsMixin:
     """What the sidebar does to sessions and to the workspace."""
 
     def toggle_pin_session(self, target_s: dict):
+        if target_s.get("_peer"):
+            self.open_peer_session(target_s)
+            return
         new_pin = not bool(target_s.get("pinned"))
         self.hub.action(target_s["tool"], target_s["id"], "pin", {"pinned": new_pin})
         self.refresh_data(fast_only=True, reorder=True)
@@ -44,17 +47,23 @@ class SessionActionsMixin:
 
     def _launch_new_agent_session(self, to_tool: str | None = None):
         """Launch a brand-new session in the right pane for the selected primary Agent (`claude` / `codex` / `agy` / `deepseek`)."""
+        if self._folder_menu_key(to_tool):
+            return
         self._new_session_menu = False
+        if str(to_tool or "").startswith("peer-new:"):
+            self._launch_peer_new(str(to_tool))
+            return
         target = (to_tool or "claude").lower()
         if target == "gemini":
             target = "agy"
+        if self._peer_cfg() and self.route_new_to_target(target):
+            return
+        self._new_target = None
         if target not in ("claude", "agy", "codex", "deepseek", "opencode"):
             self._dirty = True
             return
-        cur_s = self.current_session()
-        cwd = (cur_s.get("cwd") if cur_s else None) or os.getcwd() or os.path.expanduser("~")
-        if not os.path.isdir(cwd):
-            cwd = os.path.expanduser("~")
+        cwd = self._new_session_folder()
+        self._new_folder = None
         try:
             from mixhub.rules.trust import ensure_workspace_trusted
             ensure_workspace_trusted(cwd, home_dir=getattr(self.hub, "home", None))
@@ -80,6 +89,52 @@ class SessionActionsMixin:
         new_wname = f"w-{target}-{suffix}"
         launch_cmd = _commands._build_hubpool_cli_wrapper_cmd(target, suffix, new_wname, cwd, inner_cmd)
         self._show_new_hubpool_window(target, suffix, new_wname, cwd, launch_cmd)
+
+    # ---- folder for the next new session (`in ~/smc ▾`); None = today's default, cleared by each launch -----
+    def _default_new_folder(self) -> str:
+        cur_s = self.current_session()
+        cwd = (cur_s.get("cwd") if cur_s else None) or os.getcwd() or os.path.expanduser("~")
+        return cwd if os.path.isdir(cwd) else os.path.expanduser("~")
+
+    def _new_session_folder(self) -> str:
+        chosen = getattr(self, "_new_folder", None)
+        return chosen if chosen and os.path.isdir(chosen) else self._default_new_folder()
+
+    @staticmethod
+    def _short_folder(path: str) -> str:
+        home = os.path.expanduser("~")
+        return "~" + path[len(home):] if path == home or path.startswith(home + os.sep) else path
+
+    def recent_folders(self, limit: int = 8) -> list[str]:
+        """Distinct cwds of known local sessions, most recently used first, then `~`."""
+        rows = list((getattr(self.hub, "sessions", None) or {}).values()) + list(self.sessions)
+        rows = [s for s in rows if s.get("cwd") and not s.get("_peer")]
+        rows.sort(key=lambda s: -float(s.get("updatedAt") or 0))
+        home, out = os.path.expanduser("~"), []
+        for s in rows:
+            c = os.path.normpath(str(s["cwd"]))
+            if c != home and c not in out and os.path.isdir(c):
+                out.append(c)
+                if len(out) >= limit - 1:  # redrawn while the list is open: don't stat thousands of old cwds
+                    break
+        return out[: max(0, limit - 1)] + [home]
+
+    def _folder_menu_key(self, key) -> bool:
+        """Menu keys `folder` (show the list) and `folder:<n>` (pick) are handled here; True if `key` was one."""
+        key = str(key or "")
+        if key == "folder":
+            self._folder_menu = not getattr(self, "_folder_menu", False)
+        elif key.startswith("folder:") and key[7:].isdigit():
+            folders = self.recent_folders()
+            if int(key[7:]) < len(folders):
+                self._new_folder = folders[int(key[7:])]
+            self._folder_menu = False
+        else:
+            self._folder_menu = False
+            return False
+        self._new_session_menu = True  # stays open: the folder is picked for the agent chosen next
+        self._dirty = True
+        return True
 
     def _show_new_hubpool_window(self, target: str, suffix: str, new_wname: str, cwd: str, launch_cmd: str | None):
         """List a new `w-<tool>-new-N` window at the top of `Active`, select it and switch the right pane to it.

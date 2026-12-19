@@ -35,6 +35,31 @@ USAGE = """Usage: mixhub [command]
                          --hidden lists sessions hidden only by a text rule
   mixhub handoff SESSION_ID --to claude|codex|agy [--mode delegate|review] [--dry-run]
                          hand a session over to another agent
+  mixhub ls [--json] [--live]
+                         list this machine's sessions (metadata only; what the other machine reads over ssh)
+  mixhub open SESSION_ID --detached [--json]
+                         make a session run in this machine's hubpool, no workspace needed (refuses external terminals)
+  mixhub attach SESSION_ID
+                         view that session's window in a tmux client of its own (needs a terminal)
+  mixhub new claude|codex|agy [--cwd DIR] (--detached|--attach) [--json]
+                         start a new agent session in the hubpool
+  mixhub move ID (--to PEER | --from PEER) [--carry PATH]... [--json] [--dry-run | --ask]
+                         move one Claude session to the other machine: stop it, carry the repo state and
+                         transcript, resume it there. Only the session folder's repo is carried unless you
+                         add --carry PATH (repeatable) for each other repo it changed
+  mixhub sleep ID [--json]
+                         stop a session through the normal sleep checks (refuses busy or external ones)
+  mixhub session pack|unpack|mark-moved|info|probe ...
+                         the building blocks of `move`
+  mixhub carry plan PATH [--json]
+                         show what moving a git repo's working state to another machine would carry
+  mixhub carry pack PATH [--to NAME] [--have SHA,...] | ssh HOST "zsh -lc 'mixhub carry apply PATH [--json]'"
+                         carry the repo's exact working state (commits, staged, unstaged, untracked) as one
+                         tar stream on a pipe; with --have (from `carry have PATH` over there) it also carries
+                         every commit the other side lacks, so applying never needs the network
+  mixhub pool-agent install|status|uninstall
+                         on a Mac other machines reach over ssh: keep the window pool in the desktop session,
+                         so agents started there can use the login keychain (Claude stays logged in)
   mixhub notify ...      send a notification through the configured channels
   mixhub statusline claude|agy
                          statusline command that feeds the footer's quota
@@ -69,6 +94,33 @@ def main():
         return run_sync_rules(args[1:])
     if command == "notify":
         return run_notify(args[1:])
+    if command == "ls":
+        from mixhub.move.ls import main as ls_main
+        return ls_main(args[1:])
+    if command == "attach" and len(args) >= 2:
+        from mixhub.move.remote_cmds import main_attach
+        return main_attach(args[1:])
+    if command == "new" and len(args) >= 2:
+        from mixhub.move.remote_cmds import main_new
+        return main_new(args[1:])
+    if command == "pool-agent":
+        from mixhub.move.remote_cmds import main_pool_agent
+        return main_pool_agent(args[1:])
+    if command == "open" and len(args) >= 2:
+        from mixhub.move.remote_cmds import main_open
+        return main_open(args[1:])
+    if command == "sleep" and len(args) >= 2:
+        from mixhub.move.session_move import main_sleep
+        return main_sleep(args[1:])
+    if command == "session" and len(args) >= 2:
+        from mixhub.move.session_move import main_session
+        return main_session(args[1:])
+    if command == "move" and len(args) >= 2:
+        from mixhub.move.session_move import main_move
+        return main_move(args[1:])
+    if command == "carry":
+        from mixhub.cli.tools import run_carry
+        return run_carry(args[1:])
     if command == "shell-hook":
         # zsh snippet: a Terminal window restored after a crash reconnects to the MixHub it was showing
         from mixhub.tmux.outer import shell_hook

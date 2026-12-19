@@ -228,9 +228,18 @@ class MouseMixin:
             self._new_session_menu = False
             self._dirty = True
             ncard_y = self.NEW_SESSION_CARD_Y
-            menu_items = self.new_session_items()
-            if in_pop_x and ncard_y + 1 <= my <= ncard_y + len(menu_items):
-                self._launch_new_agent_session(menu_items[my - ncard_y - 1][0])
+            menu_items = self.menu_session_items()
+            nw = self.new_card_w()
+            nx = self._popover_card_x(left_w, nw)
+            if nx <= mx < nx + nw and ncard_y + 1 <= my <= ncard_y + len(menu_items):
+                key = menu_items[my - ncard_y - 1][0]
+                if key == "target":  # a chip: pick the machine, keep the card open
+                    for tgt, _txt, x0, x1 in self.new_target_chips(nw - 6):
+                        if nx + 2 + x0 <= mx < nx + 2 + x1:
+                            self.set_new_target(tgt)
+                    self._new_session_menu = True
+                    return
+                self._launch_new_agent_session(key)
                 return
             if my == 1 or _covered(ncard_y, len(menu_items)):
                 # Incl. the ` ✎ ` trigger on Row 2: close only (never fall through and re-open it)
@@ -361,7 +370,7 @@ class MouseMixin:
                     age_x = max(4, left_w - 11) + 6
                     # Hover action zone on right end of row (`☆/★` Pin at age_x+1..left_w-2; `⋯` removed)
                     if mx >= age_x + 1:
-                        self.toggle_pin_session(target_s)
+                        self.toggle_pin_session(target_s)  # on a peer row this is the `↗ open` button
                         self._dirty = True
                         return
                     # First click on any non-resident row switches right pane to preview (`reader`);
@@ -452,6 +461,9 @@ class MouseMixin:
                         return
                 for tkey, ly, bx0, bx1 in getattr(self, "_welcome_launchpad_rects", ()):
                     if my == ly and bx0 <= mx <= bx1:
+                        if tkey == "target":
+                            self.cycle_new_target()
+                            return
                         self._launch_new_agent_session(tkey)
                         return
                 return

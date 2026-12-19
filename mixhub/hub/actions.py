@@ -158,9 +158,16 @@ class ActionsMixin:
                     saved["titleNativeSeen"] = list(dict.fromkeys([*prev_seen, *native_prev, updates["title"]]))[-8:]
                 self.save(tool + ":" + sid, saved)
                 if "title" in updates and updates["title"]:
-                    self._sync_native_rename(s, updates["title"])
+                    from mixhub.tmux.pool import _moved_elsewhere
+                    if not _moved_elsewhere(s):  # a moved session's files here are locked: the title stays MixHub's
+                        self._sync_native_rename(s, updates["title"])
             return {"ok": True, "dry_run": dry, **updates}
         if action == "resume":
+            from mixhub.tmux.pool import _moved_elsewhere
+            moved = _moved_elsewhere(s)
+            if moved:
+                raise ValueError("This session moved to %s; open it there, or bring it back first"
+                                 % (moved.get("to") or "the other machine"))
             cmd = resume_command(s)
             script = 'tell application "Terminal"\ndo script ' + apple_string(cmd) + '\nactivate\nend tell'
             if not dry:
@@ -183,6 +190,9 @@ class ActionsMixin:
                 processes = [p for p in processes if p.get("resident")]
             if not processes:
                 if action == "hibernate":
+                    if body.get("pid") is not None:
+                        # The caller named a process that no longer matches: a close here would skip the busy check.
+                        return self._refusal("pid_gone", dry)
                     return self.close_session(tool, sid, dry_run=dry)
                 raise ValueError("Session has no matching live terminal process")
             if action == "focus":

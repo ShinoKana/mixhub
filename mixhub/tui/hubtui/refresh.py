@@ -179,6 +179,8 @@ class RefreshMixin:
                 while pin_end < len(fresh) and fresh[pin_end].get("pinned"):
                     pin_end += 1
                 fresh[pin_end:pin_end] = to_insert
+        fresh.extend(self._peer_session_rows())
+        self._refresh_moved()
         if reorder or not self.sessions or filter_changed:
             self.sessions = fresh
         else:
@@ -223,6 +225,8 @@ class RefreshMixin:
             notified_bells = {}
             self._notified_bell_turns = notified_bells
         for item in (self.sessions if self._owns_seen_attn else ()):
+            if item.get("_peer"):
+                continue
             skey = self._session_key(item)
             cur_st = item.get("agentState") or ("working" if item.get("isLive") else "dormant")
             cur_ts = float(item.get("updatedAt") or 0.0)

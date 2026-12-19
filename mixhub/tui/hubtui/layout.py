@@ -168,7 +168,20 @@ class PaneLayoutMixin:
         `Relay` is intentionally omitted from the preview bottom bar (`--reader`); `⇄ Relay` lives on
         `--header` Row 1 after entering the session (and in the sidebar `⋯` row menu).
         """
-        if pmode == "B":
+        # Two-machine pills come from PeerViewMixin; without it (or without peers) they are empty.
+        move_specs = getattr(self, "move_pill_specs", lambda *_: [])
+        moved_peer = getattr(self, "moved_peer_of", lambda *_: None)
+        if (s or {}).get("_peer") and s.get("isLive") and not s["_peer"].get("inMixHubWindow"):
+            # Running in a plain terminal over there: attach and move both refuse, so offer neither.
+            specs = [(f"Running in a terminal on {s['_peer']['name']}", "noop", False)]
+            default_idx = 0
+        elif (s or {}).get("_peer"):
+            specs = [(f"Open on {s['_peer']['name']}", "peer_open", True)] + move_specs(s, pmode)
+            default_idx = 0
+        elif moved_peer(s) and move_specs(s, pmode):
+            specs = move_specs(s, pmode)
+            default_idx = 0
+        elif pmode == "B":
             specs = [
                 (LBL_RESUME, "resume", True),
             ]
@@ -179,6 +192,8 @@ class PaneLayoutMixin:
                 (LBL_GOTO, "goto_tab", True),
             ]
             default_idx = 1  # never default to the takeover action
+        if not (s or {}).get("_peer") and not moved_peer(s):
+            specs = specs + move_specs(s, pmode)
         sid = str((s or {}).get("id") or "")
         anchor = (sid, pmode, bool(can_move))
         cur_idx = getattr(self, "_preview_focus_idx", None)

@@ -140,6 +140,39 @@ def _hubpool_window_id(pool_sess: str, wname: str, env: dict) -> str | None:
     return None
 
 
+def _fresh_window_for_session(session_id: str, pool_sess: str = "pool") -> str | None:
+    """Ask tmux right now (never the window-name cache) for the session's `w-…-<id12>` window."""
+    suffix = "-" + str(session_id or "").strip()[:12]
+    env = dict(os.environ)
+    env.pop("TMUX", None)
+    try:
+        out = subprocess.run(["tmux", "-L", "hubpool", "list-windows", "-t", pool_sess, "-F", "#{window_name}"],
+                             capture_output=True, text=True, env=env).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for w in (out or "").splitlines():
+        w = w.strip()
+        if w.startswith("w-") and w.endswith(suffix):
+            return w
+    return None
+
+
+def _moved_elsewhere(s: dict) -> dict | None:
+    """`{"to", "at"}` when `mixhub move` handed this session to another machine (and it hasn't come back)."""
+    try:
+        from mixhub.move.session_move import moved_to
+        return moved_to(str(s.get("id") or ""))
+    except Exception:  # noqa: BLE001  (a bad id or unreadable marker must not block opening sessions)
+        return None
+
+
+def _refuse_moved(app, moved: dict) -> bool:
+    if app is not None:
+        app.status_msg = f"Moved to {moved.get('to') or 'the other machine'}: open it there, or bring it back here"
+        app._dirty = True
+    return False
+
+
 def activate_session_in_hubpool(
     s: dict,
     outer_sess: str | None = None,
@@ -154,6 +187,14 @@ def activate_session_in_hubpool(
     """
     if not s or not s.get("id"):
         return False
+    moved = _moved_elsewhere(s)
+    moved_win = None
+    if moved:
+        # Running on the other machine now: the only thing allowed here is selecting a window tmux has this instant
+        # (not the cache); resuming it here too would fork the conversation.
+        moved_win = _fresh_window_for_session(s["id"], current_pool_session_name())
+        if not moved_win:
+            return _refuse_moved(app, moved)
     outer = outer_sess or current_outer_session_name()
     pool_sess = current_pool_session_name()
     env = dict(os.environ)
@@ -176,7 +217,7 @@ def activate_session_in_hubpool(
         except Exception:
             pass
 
-    existing_wname = find_hubpool_window_for_session(s.get("id", ""), allow_probe=False)
+    existing_wname = moved_win or find_hubpool_window_for_session(s.get("id", ""), allow_probe=False)
     wname = existing_wname or hubpool_win_name(s)
 
     if app is not None:
@@ -240,6 +281,8 @@ def activate_session_in_hubpool(
             _outer.focus_outer_right_pane(outer)
         return True
 
+    if moved:  # the window it had is gone or can't be selected: never start it here
+        return _refuse_moved(app, moved)
     _record_hubpool_window(wname, present=False)
     if app is not None:
         can_takeover, msg = app._release_external_locks_before_takeover(s, force_takeover=force_takeover)
@@ -262,13 +305,15 @@ def activate_session_in_hubpool(
     cmd_argv = interactive_resume_cmd(s)
     inner_cmd = " ".join(shlex.quote(x) for x in cmd_argv)
     shell_cmd = _commands._build_hubpool_cli_wrapper_cmd(s.get("tool", ""), s["id"], wname, cwd, inner_cmd)
-    new_id = (subprocess.run(
+    created = subprocess.run(
         ["tmux", "-L", "hubpool", "new-window", "-P", "-F", "#{window_id}", "-t", "pool:", "-n", wname, "-c", cwd,
          shell_cmd],
         capture_output=True,
         text=True,
         env=env,
-    ).stdout or "").strip()
+    )
+    new_id = (created.stdout or "").strip()
+    created_ok = created.returncode == 0
     _headers.ensure_hubpool_window_header(wname, s["tool"], s["id"], env=env)
     _enforce_hubpool_header_height(f"pool:{wname}")
     if app is not None:
@@ -283,7 +328,8 @@ def activate_session_in_hubpool(
         stderr=subprocess.DEVNULL,
         env=env,
     )
-    _record_hubpool_window(wname, present=True)
+    if created_ok:
+        _record_hubpool_window(wname, present=True)
     draft = pop_unsent_draft(s["id"], path=getattr(app, "unsent_drafts_path", None))
     if draft:
         _diag.log_tui_diag("draft_restored", session_id=str(s.get("id", "")), wname=wname, chars=len(draft))

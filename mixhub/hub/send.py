@@ -131,6 +131,16 @@ def send_to_session(
             ),
         }
 
+    from mixhub.tmux.pool import _moved_elsewhere
+    moved = _moved_elsewhere(session)
+    if moved:  # running on the other machine now: a background resume here would fork the conversation
+        return {
+            "ok": False,
+            "session_key": skey,
+            "moved_to": moved.get("to"),
+            "message": "This session moved to %s; send to it there, or bring it back first." % (moved.get("to") or "the other machine"),
+        }
+
     headless_cmd = headless_resume_command(resolved_tool, resolved_id, formatted_prompt)
     if not dry_run:
         if headless_runner is not None:
