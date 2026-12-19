@@ -296,6 +296,7 @@ class FakeMachine:
     def __init__(self, box, name, git=None, fail=None):
         self.box, self.name, self.git = box, name, git
         self.fail = fail or {}
+        self.home = None  # what `session probe` reports as this machine's home, when a test sets it
         self.git_map = {}  # probed path -> its git root (None: not in a repo); anything else follows `git`
         self.fail_apply_on = None  # a repo root whose `carry apply` fails
         self.carry_have = {"ok": True, "exists": True, "isRepo": True, "commits": ["c1", "c2"]}
@@ -316,11 +317,12 @@ class FakeMachine:
             pb = int(args[args.index("--prefix-bytes") + 1]) if "--prefix-bytes" in args else None
             return j(M.info(args[2], b.hub, b.state, prefix_bytes=pb))
         if key == "session probe":
+            h = {"home": self.home} if self.home else {}
             if args[2] in self.git_map:
                 root = self.git_map[args[2]]
-                return j({"ok": True, "exists": True, "isDir": True, "host": self.name.lower(), "gitRoot": root})
+                return j({"ok": True, "exists": True, "isDir": True, "host": self.name.lower(), "gitRoot": root, **h})
             return j({"ok": True, "exists": os.path.isdir(b.cwd), "isDir": os.path.isdir(b.cwd), "host": self.name.lower(),
-                      "gitRoot": (self.git if isinstance(self.git, str) else args[2]) if self.git else None})
+                      "gitRoot": (self.git if isinstance(self.git, str) else args[2]) if self.git else None, **h})
         if key == "carry plan":
             return j(self.carry_plan)
         if key == "carry have":
@@ -625,6 +627,24 @@ def test_move_rejects_unknown_options_and_dry_run_with_ask(ask_env, capsys):
     assert run(["--dryrun"], input_fn=asker) == 2
     assert asker.prompts == [] and ma.log == [] and mb.log == []
     assert "--dry-run" in capsys.readouterr().err
+
+
+def test_different_home_directories_refuse_before_anything_is_stopped(boxes):
+    ma, mb = machines(boxes)
+    ma.home, mb.home = os.path.dirname(boxes[0].cwd), "/home/user"  # the session's folder is under A's home
+    res = run_move(ma, mb)
+    assert not res["ok"] and "home" in res["error"] and res["state"] == "nothing changed"
+    for k in ("session mark-moved", "sleep", "carry pack"):
+        assert k not in ma.log
+    assert M.moved_to(SID, state=boxes[0].state) is None
+    mb.home = ma.home  # same home: fine
+    assert run_move(ma, mb)["ok"]
+
+
+def test_folder_outside_home_moves_even_when_homes_differ(boxes):
+    ma, mb = machines(boxes)
+    ma.home, mb.home = "/Users/other", "/home/user"
+    assert run_move(ma, mb)["ok"]
 
 
 def test_main_move_passes_every_carry_flag(ask_env):

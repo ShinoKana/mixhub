@@ -258,7 +258,7 @@ def _git_root(path: str) -> Optional[str]:
 def probe(path: str) -> dict:
     p = os.path.abspath(os.path.expanduser(path))
     return {"ok": True, "path": p, "exists": os.path.exists(p), "isDir": os.path.isdir(p), "gitRoot": _git_root(p),
-            "host": local_host()}
+            "host": local_host(), "home": _home()}
 
 
 PROTOCOL = 4  # bump when the move steps or what they exchange change: both machines must run the same
@@ -777,6 +777,13 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
     res, dp = call(dst, ["session", "probe", cwd, "--json"])
     if res.rc != 0 or not isinstance(dp, dict):
         return fail("preflight", "cannot reach %s: %s" % (D, _why(res, dp)), "nothing changed")
+    # paths are used as-is on both machines: a folder under this home has no matching place under another home
+    s_home, d_home = sp.get("home"), dp.get("home")
+    if s_home and d_home and s_home != d_home:
+        under = lambda p: p == s_home or p.startswith(s_home.rstrip("/") + "/")
+        if any(under(p) for p in [cwd, repo, *[x["repo"] for x in extras]] if p):
+            return fail("preflight", "the home folders differ (%s on %s, %s on %s), so its folders have no matching path "
+                        "there" % (s_home, S, d_home, D), "nothing changed")
     d_has_dir = bool(dp.get("isDir"))
     d_has_repo = d_has_dir
     if git and repo != cwd:
