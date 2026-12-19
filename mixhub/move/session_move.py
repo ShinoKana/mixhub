@@ -12,7 +12,10 @@ Nothing here commits, pushes, or stops an agent MixHub did not start. Claude onl
 """
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # native Windows: MixHub refuses to run there; keep the module importable
+    fcntl = None
 import hashlib
 import io
 import json
@@ -107,7 +110,8 @@ def mark_moved(sid: str, to: str, state: Optional[str] = None, now: Optional[flo
         rec["carry"] = [str(c) for c in carry]
     path = os.path.join(d, sid + ".json")
     with open(path + ".guard", "a") as guard:  # one check-then-replace at a time per session
-        fcntl.flock(guard, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(guard, fcntl.LOCK_EX)
         cur = moved_to(sid, state)
         if moving and cur and cur.get("state") == "moving" and cur.get("move") != rec.get("move"):
             raise MoveError("already being moved by move %s (to %s); finish that one first" % (cur.get("move"), cur.get("to")))
@@ -257,7 +261,7 @@ def probe(path: str) -> dict:
             "host": local_host()}
 
 
-PROTOCOL = 3  # bump when the move steps or what they exchange change: both machines must run the same
+PROTOCOL = 4  # bump when the move steps or what they exchange change: both machines must run the same
 
 
 def info(*a, **kw) -> dict:
