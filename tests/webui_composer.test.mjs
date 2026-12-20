@@ -648,6 +648,36 @@ test('8b. "N active" counts sessions, not processes (a Gemini session runs a fil
   assert.match(harness.getEl('live-stats').textContent, /^5\D/);
 });
 
+test('8c. Machines: one text line each, memory marked by pressure only, stale and offline show no numbers, old servers send none', async () => {
+  const machines = [
+    {name: 'mini', local: false, status: 'ok', ageSec: 3, cpuPercent: null, memoryUsedMiB: 45 * 1024, memoryTotalMiB: 48 * 1024, pressure: 1},
+    {name: 'Local', local: true, status: 'ok', ageSec: 0, cpuPercent: 32, memoryUsedMiB: 14.8 * 1024, memoryTotalMiB: 16 * 1024, pressure: 2},
+    {name: 'old', local: false, status: 'stale', ageSec: 52, cpuPercent: 40, memoryUsedMiB: 1, memoryTotalMiB: 2, pressure: 4},
+  ];
+  const run = async payload => {
+    const h = createHarness(async url => {
+      if (url.startsWith('/api/sessions?')) {
+        return {ok: true, status: 200, json: async () => ({sessions: [], counts: {total: 0, live: 1, liveMemoryMB: 2048}, warnings: [], host: 'Local', ...payload})};
+      }
+      return {ok: true, status: 200, json: async () => ({ok: true, channels: {}, items: []})};
+    }, {language: 'en'});
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    return h;
+  };
+  const h = await run({machines});
+  const rows = h.getEl('machines').children.map(r => r.children.map(c => c.textContent));
+  assert.deepEqual(rows, [['mini', '--%', '45.0/48G'], ['Local', '32%', '14.8/16G!'], ['old', '', 'stale 52s']]);
+  const mems = h.getEl('machines').children.map(r => r.children[2].className);
+  assert.match(mems[0], /\bp1\b/);  // 45 of 48 GB under normal pressure: no warning color
+  assert.match(mems[1], /\bp2\b/);
+  assert.match(h.getEl('live-stats').title, /2\.0 GB/);  // the sessions' memory moved into the hover text
+  assert.doesNotMatch(h.getEl('live-stats').textContent, /GB/);
+  const old = await run({});
+  assert.equal(old.getEl('machines').children.length, 0);
+  assert.equal(old.getEl('machines').hidden, true);
+});
+
 test('9. Interface language: settings choice, then preference, then browser language, then English', () => {
   const okFetch = async () => ({ok: true, status: 200, json: async () => ({sessions: [], items: []})});
   const lang = opts => {

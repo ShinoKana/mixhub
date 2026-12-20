@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from mixhub.core.textwidth import disp_pad, disp_width
+from mixhub.core.textwidth import disp_pad, disp_trunc, disp_width
 from mixhub.tui.badges import _agent_badge, WORKING_DIAMOND_FRAMES, WORKING_DIAMOND_PERIOD
 from mixhub.tui.core.style import disp_fade_cells
 
@@ -179,3 +179,27 @@ def layout_sidebar_row_32(
     cells["full_str"] = f"  {cells['dot_ch']}{cells['dot2_ch']} {cells['t_cell']} {cells['age_col']} "
     cells["disp_w"] = cells["title_cols"] + 10
     return cells
+
+
+def rss_label(session: dict) -> str:
+    """`1.2G` / `812M`: the resident memory of a running session's recognised processes; `""` when it has none, is not
+    running, or the figure is unknown (never `0M`)."""
+    try:
+        mb = float(session.get("rss_mb") or 0)
+    except (TypeError, ValueError):
+        return ""
+    if not session.get("isLive") or mb <= 0:
+        return ""
+    return f"{mb / 1024.0:.1f}G" if mb >= 1000 else f"{max(1, round(mb))}M"
+
+
+def with_rss(cells: dict, title: str, label: str) -> dict:
+    """Make room for `label` at the right end of the title area (only for the row being looked at): the title is cut
+    shorter, the age and the buttons keep their columns. Adds `rss_x` / `rss_label`; the title fade is dropped."""
+    w = disp_width(label)
+    cols = cells["title_cols"]
+    if not label or cols < w + 8:
+        return cells
+    keep = cols - w - 1
+    return {**cells, "t_cell": disp_pad(disp_trunc(title, keep), keep), "t_fade_pos": (), "t_fade_cells": (),
+            "rss_x": cells["title_x"] + cols - w, "rss_label": label}

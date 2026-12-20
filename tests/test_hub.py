@@ -1573,6 +1573,9 @@ class HubTest(unittest.TestCase):
         app.sidebar_only = True
         app.sessions = [dict(id="row", tool="codex", title="会话标题", updatedAt=time.time() - 60, isLive=True)]
         app.counts = {"live": 1, "liveMemoryMB": 2048, "wait_input": 5, "done_idle": 13}
+        app._sys_metrics_ts, app._sys_metrics_val = time.monotonic() + 1e9, {
+            "sysCpuPercent": 3, "sysMemoryUsedMB": 8000.0, "sysMemoryTotalMB": 16000.0, "sysMemoryPercent": 50,
+            "sysMemoryPressureLevel": 1}  # the machine's own figures; the sessions' 2 GB must not stand in for them
         color = lambda pair: pair << 8
         with patch("tui.curses.color_pair", side_effect=color), patch.object(app, "_rebalance_sidebar_width_if_needed"), \
              patch.object(app, "is_session_unread", return_value=True), patch("tui.time.monotonic", return_value=0.46):
@@ -1615,7 +1618,8 @@ class HubTest(unittest.TestCase):
                             self.assertEqual(row[27][2], "  ☆")
                         self.assertNotIn(30, row)
                         self.assertIn((2, 1, "─" * 30, color(tui.P_BORDER)), calls)
-                        self.assertTrue(any("2.0G" in str(c[2]) for c in calls if c[0] == 1))
+                        self.assertTrue(any("50%" in str(c[2]) for c in calls if c[0] == 1))
+                        self.assertFalse(any("2.0G" in str(c[2]) for c in calls if c[0] == 1))
                         self.assertFalse(any(c[2] in ("⋮", "│") for c in calls))
                         self.assertFalse(any(c[0] == 28 for c in calls))
 

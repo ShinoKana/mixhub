@@ -18,6 +18,33 @@ def _hub():
     return Hub()
 
 
+def system_block() -> dict | None:
+    """This machine's raw counters for the other machine to difference (`--json` only): CPU ticks, boot time, Memory
+    Used estimate / total in MiB, kernel memory pressure. Zero-subprocess path only; whatever cannot be read is left out."""
+    try:
+        from mixhub.hub.metrics import read_system_sample
+        sample = read_system_sample()
+    except Exception:  # noqa: BLE001
+        return None
+    if not sample:
+        return None
+    block = {k: sample[k] for k in ("cpuTicks", "bootSec", "memoryUsedMiB", "memoryTotalMiB", "pressure") if sample.get(k) is not None}
+    if "cpuTicks" in block:
+        block["cpuTicks"] = list(block["cpuTicks"])
+    return block or None
+
+
+def _rss_mib(s: dict):
+    """The session's resident memory (what `liveMemoryMB` adds up) when it has a recognised process; else nothing."""
+    if not s.get("processes"):
+        return None
+    try:
+        mb = float(s.get("rss_mb") or 0)
+    except (TypeError, ValueError):
+        return None
+    return round(mb, 1) if mb > 0 else None
+
+
 def snapshot(live_only: bool = False) -> dict:
     res = _hub().listing({})
     rows = []
@@ -28,6 +55,9 @@ def snapshot(live_only: bool = False) -> dict:
         procs = s.get("processes") or []
         # Running inside MixHub's own tmux pool (so the other machine can attach to it) vs. a terminal elsewhere
         row["inMixHubWindow"] = bool(procs) and all(p.get("resident") for p in procs)
+        rss = _rss_mib(s)
+        if rss is not None:
+            row["rssMiB"] = rss
         rows.append(row)
     return {"format": FORMAT, "host": res.get("host"), "hostname": res.get("hostname"), "sessions": rows}
 
@@ -36,6 +66,9 @@ def main(argv) -> int:
     live = "--live" in argv
     snap = snapshot(live_only=live)
     if "--json" in argv:
+        system = system_block()
+        if system:
+            snap["system"] = system
         json.dump(snap, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return 0

@@ -224,5 +224,16 @@
  "web.hint.search": "検索",
  "web.hint.sidebar": "サイドバー",
  "web.hint.settings": "設定",
- "web.recent_sessions": "最近のセッション"
+ "web.recent_sessions": "最近のセッション",
+ "web.machines": "マシン",
+ "web.machine.local": "ローカル",
+ "web.machine.connecting": "接続中",
+ "web.machine.no_data": "データなし",
+ "web.machine.retry": "再試行 {age}",
+ "web.machine.stale": "期限切れ {age}",
+ "web.machine.offline": "オフライン {age}",
+ "web.machine.pressure_warn": "メモリ負荷：警告",
+ "web.machine.pressure_critical": "メモリ負荷：重大",
+ "web.machine.pressure_unknown": "メモリ負荷：不明",
+ "web.live_mem_title": "実行中セッションのメモリ：{mem}"
 }

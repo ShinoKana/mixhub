@@ -1038,3 +1038,15 @@ button.primary {
 @media (max-width: 650px) {
   .reader-heading { flex-basis: 100%; }
 }
+
+/* Machines: one text line each (CPU, memory used / total); memory is colored by the kernel's pressure only */
+.machines { padding: 6px 16px 4px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; flex-shrink: 0;
+  font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.machine-row { display: grid; grid-template-columns: 1fr 4ch auto; gap: 12px; align-items: baseline; }
+.machine-row .m-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.machine-row .m-cpu { text-align: right; }
+.machine-row .m-mem { text-align: right; min-width: 9ch; }
+.machine-row .m-mem.p2 { color: #B5832F; }
+.machine-row .m-mem.p4 { color: #C0594A; }
+.machine-row .m-mem.px, .machine-row .m-mem.dim { color: var(--text-faint); }
+#app.collapsed .machines { display: none !important; }

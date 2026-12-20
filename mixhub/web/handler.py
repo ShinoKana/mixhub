@@ -14,6 +14,30 @@ from mixhub.hub.shell import run
 from mixhub.hub.util import clean_hostname
 
 
+def machines_summary(hub) -> list:
+    """CPU / memory of each machine for the sidebar's two text lines: configured peers first (from the poll cache the
+    sidebar process keeps filling; this server never polls, so a peer shows `stale` when no sidebar is running), then this
+    one. Display fields only: no ssh alias, ticks or sessions."""
+    from mixhub.move import peers
+    out = []
+    try:
+        for p in peers.load_peers():
+            st = peers.machine_status(peers.read_cached(p["name"]))
+            out.append({"name": p["name"], "local": False, "status": st["state"],
+                        "ageSec": None if st.get("age") is None else int(st["age"]), "cpuPercent": st.get("cpu"),
+                        "memoryUsedMiB": st.get("used"), "memoryTotalMiB": st.get("total"), "pressure": st.get("pressure")})
+    except Exception:  # noqa: BLE001  (a broken peer cache never takes the session list down)
+        out = []
+    try:
+        m = hub.get_system_resource_metrics()
+        out.append({"name": "Local", "local": True, "status": "ok", "ageSec": 0, "cpuPercent": m.get("sysCpuPercent"),
+                    "memoryUsedMiB": m.get("sysMemoryUsedMB"), "memoryTotalMiB": m.get("sysMemoryTotalMB"),
+                    "pressure": m.get("sysMemoryPressureLevel")})
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "AgentSessionHub/1"
 
@@ -85,6 +109,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if url.path == "/api/sessions":
                 data = self.server.hub.listing(urllib.parse.parse_qs(url.query))
                 records = data.pop("sessions")
+                data["machines"] = machines_summary(self.server.hub)
                 self.response_headers()
                 self.wfile.write(json.dumps(data, ensure_ascii=False).encode()[:-1] + b',"sessions":[')
                 for n, record in enumerate(records):

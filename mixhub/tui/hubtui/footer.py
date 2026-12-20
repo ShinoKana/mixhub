@@ -9,45 +9,143 @@ except ImportError:  # Windows without windows-curses installed
 import os
 import time
 
+from mixhub.core.textwidth import disp_trunc, disp_width
 from mixhub.hub.hub import Hub
+from mixhub.move import peers as _peers
 from mixhub.tui import quota as _quota
-from mixhub.tui.core.style import P_DIM, P_STAT_LBL, P_STAT_T1, P_STAT_T2, P_STAT_T3, P_STAT_T4
+from mixhub.tui.core.style import P_DIM, P_STAT_LBL, P_USER_BOX, P_WHITE, P_STAT_T1, P_STAT_T2, P_STAT_T3, P_STAT_T4
 from mixhub.tui.quota import _QUOTA_SUMMARY_CACHE
+from mixhub.tui.web import WEB_LINK_LABEL
 from mixhub.tui.widgets.quota_table import _FOOTER_AGENTS, _morandi_quota_pair
+
+
+PRESSURE_MARK = {1: "", 2: "!", 4: "!!", None: "?"}
+_NO_METRICS = {"sysCpuPercent": None, "sysMemoryUsedMB": None, "sysMemoryTotalMB": None, "sysMemoryPercent": None,
+               "sysMemoryPressureLevel": None}
+
+
+def _gib(mib: float, decimals: bool) -> str:
+    g = mib / 1024.0
+    return f"{g:.1f}" if decimals else f"{int(round(g))}"
+
+
+def format_mem(used, total, pressure, *, decimals: bool = True, with_total: bool = True) -> str:
+    """`39.4/48G`, plus `!` (warn) / `!!` (critical) / `?` (pressure unknown); `--` when the memory itself is unknown."""
+    mark = PRESSURE_MARK.get(pressure, "?")
+    if used is None or not total:
+        return "--" + mark
+    if with_total:
+        return f"{_gib(used, decimals)}/{int(round(total / 1024.0))}G{mark}"
+    return f"{_gib(used, decimals)}G{mark}"
+
+
+def machine_cells(name: str, st: dict, limit: int) -> list:
+    """`(column, text, role)` cells of one machine row: `   Mio   18% 39.4/48G`. Name at col 3 (5 wide), CPU right-aligned
+    ending at col 12, memory from col 14; `limit` is the first column the row may not use. `role` is `name`, `dim`,
+    `cpu` (text ends in the percent, colored by it) or `mem` (colored by the kernel pressure only). A narrow row drops
+    the decimal, then the total; a state with no fresh numbers says only what is going on."""
+    cells = [(3, disp_trunc(name, 5), "name")]
+    state = st.get("state")
+    if state != "ok":
+        label = {"connecting": "connecting", "nodata": "no data"}.get(state)
+        if label is None:
+            age = st.get("age")
+            label = state if age is None else f"{state} {_age_short(age)}"
+        cells.append((9, disp_trunc(label, max(1, limit - 9)), "dim"))
+        return cells
+    cpu = st.get("cpu")
+    cells.append((9, "--%".rjust(4) if cpu is None else f"{cpu}%".rjust(4), "cpu"))
+    for decimals, with_total in ((True, True), (False, True), (False, False)):
+        mem = format_mem(st.get("used"), st.get("total"), st.get("pressure"), decimals=decimals, with_total=with_total)
+        if 14 + disp_width(mem) <= limit:
+            cells.append((14, mem, "mem"))
+            break
+    return cells
+
+
+def _age_short(seconds: float) -> str:
+    s = max(0, int(seconds))
+    return f"{s}s" if s < 90 else f"{round(s / 60)}m" if s < 5400 else f"{round(s / 3600)}h"
 
 
 class FooterMixin:
     """Draws the sidebar's bottom quota and system-metrics rows."""
 
     def _get_cached_system_metrics(self, now_mono: float) -> dict:
-        """Return cached system CPU (`0..100%`) and Memory Used/Total/Pressure matching macOS Activity Monitor."""
+        """Cached local CPU / Memory Used / Pressure (`None` for anything that could not be read)."""
         cached_ts = getattr(self, "_sys_metrics_ts", 0.0)
         if now_mono - cached_ts < 2.5 and hasattr(self, "_sys_metrics_val"):
             return self._sys_metrics_val
         try:
             m = Hub.get_system_resource_metrics(now_mono)
         except Exception:
-            m = {
-                "sysCpuPercent": 0,
-                "sysMemoryUsedMB": 0.0,
-                "sysMemoryTotalMB": 16384.0,
-                "sysMemoryPercent": 0,
-                "sysMemoryPressureLevel": 1,
-            }
+            m = dict(_NO_METRICS)
         self._sys_metrics_ts = now_mono
         self._sys_metrics_val = m
         return m
 
-    def _get_cached_cpu_percent(self, now_mono: float) -> int:
-        """Return non-blocking cached system CPU load percentage (`0..100%`, matching Activity Monitor)."""
-        cached_ts = getattr(self, "_cpu_pct_ts", 0.0)
-        if now_mono - cached_ts < 2.5 and hasattr(self, "_cpu_pct_val"):
-            return self._cpu_pct_val
-        sys_m = self._get_cached_system_metrics(now_mono)
-        pct = min(100, max(0, int(sys_m.get("sysCpuPercent", 0))))
-        self._cpu_pct_ts = now_mono
-        self._cpu_pct_val = pct
-        return pct
+    def _local_machine_status(self, now_mono: float) -> dict:
+        m = self._get_cached_system_metrics(now_mono)
+        return {"state": "ok", "cpu": m.get("sysCpuPercent"), "used": m.get("sysMemoryUsedMB"),
+                "total": m.get("sysMemoryTotalMB"), "pressure": m.get("sysMemoryPressureLevel")}
+
+    def _footer_peer_machine(self):
+        """`(name, status)` of the one peer shown in the footer (the default target, else the first), or `None`."""
+        cfg = self._peer_cfg()
+        if not cfg:
+            return None
+        default = self._default_peer_name()
+        peer = next((p for p in cfg if p["name"] == default), cfg[0])
+        cached = getattr(self, "_peer_cached", {}).get(peer["name"]) or {"ok": False, "error": "not polled yet"}
+        return peer["name"], _peers.machine_status(cached)
+
+    @staticmethod
+    def _cpu_attr(cpu_pct):
+        if cpu_pct is None:
+            return curses.color_pair(P_DIM)
+        return curses.color_pair(P_STAT_T1 if cpu_pct < 40 else P_STAT_T2 if cpu_pct < 65 else P_STAT_T3 if cpu_pct < 85 else P_STAT_T4)
+
+    @staticmethod
+    def _mem_attr(pressure):
+        """Memory is colored by the kernel's pressure alone, however full it is; unknown pressure is dim."""
+        return curses.color_pair({1: P_STAT_T1, 2: P_STAT_T3, 4: P_STAT_T4}.get(pressure, P_DIM))
+
+    def _draw_machine_row(self, y: int, name: str, st: dict, left_w: int, *, toggle: str | None = None, web: bool = False,
+                          hx: int = -1, hy: int = -1) -> None:
+        """One machine row (peer or `Local`); the Local row also carries the quota toggle and the `↗ web` link."""
+        web_x = left_w - 2 - disp_width(WEB_LINK_LABEL)
+        limit = web_x - 1 if web else left_w - 1
+        try:
+            if toggle:
+                hov = hy == y and 0 <= hx <= 2
+                self.stdscr.addstr(y, 1, toggle, (curses.color_pair(P_WHITE) | curses.A_BOLD) if hov else curses.color_pair(P_DIM))
+            for col, text, role in machine_cells(name, st, limit):
+                if role == "cpu":
+                    attr = self._cpu_attr(st.get("cpu"))
+                elif role == "mem":
+                    attr = self._mem_attr(st.get("pressure"))
+                elif role == "name":
+                    attr = curses.color_pair(P_STAT_LBL)
+                else:
+                    attr = curses.color_pair(P_DIM)
+                self.stdscr.addstr(y, col, text, attr)
+            if web and web_x >= 14:
+                if hy == y and (web_x - 1) <= hx <= (left_w - 2):
+                    self.stdscr.addstr(y, web_x - 1, f" {WEB_LINK_LABEL} ", curses.color_pair(P_USER_BOX) | curses.A_BOLD)
+                else:
+                    self.stdscr.addstr(y, web_x, WEB_LINK_LABEL, curses.color_pair(P_STAT_LBL))
+                self._web_link_hit = (y, web_x - 1, left_w - 2)
+        except curses.error:
+            pass
+
+    def _legacy_stats(self, now_mono: float):
+        """Single-machine `cpu` / `mem` figures: `(cpu_text, mem_text, cpu_label_attr, cpu_attr, mem_label_attr, mem_attr)`."""
+        m = self._get_cached_system_metrics(now_mono)
+        cpu = m.get("sysCpuPercent")
+        pct = m.get("sysMemoryPercent")
+        lbl = curses.color_pair(P_STAT_LBL)
+        return (f"{cpu}%" if cpu is not None else "--%", f"{pct}%" if pct is not None else "--", lbl,
+                self._cpu_attr(cpu), lbl, self._mem_attr(m.get("sysMemoryPressureLevel")))
 
     def _draw_footer_quota(self, h: int, left_w: int) -> None:
         """
@@ -87,8 +185,10 @@ class FooterMixin:
                 active.append((key, label, glyph, pair, x, it, known))
         if not active:
             return
+        # with a peer configured the machine rows take the line above `Local`; the quota moves up into the reserved space
+        shift = 1 if self._peer_cfg() else 0
         if h >= 16:
-            start_y = h - 1 - len(active)
+            start_y = h - 1 - len(active) - shift
             for idx, (_, label, _, pair, _, it, _) in enumerate(active):
                 ry = start_y + idx
                 r5, rwk = it.get("rem_5h"), it.get("rem_wk")
@@ -119,57 +219,18 @@ class FooterMixin:
             eff_used = max(0, min(100, 100 - eff_rem))
             val_s = f"{eff_used}%"
             try:
-                self.stdscr.addstr(h - 2, x, label[:2], curses.color_pair(pair))
-                self.stdscr.addstr(h - 2, x + 3, val_s, curses.color_pair(_morandi_quota_pair(eff_rem)))
+                self.stdscr.addstr(h - 2 - shift, x, label[:2], curses.color_pair(pair))
+                self.stdscr.addstr(h - 2 - shift, x + 3, val_s, curses.color_pair(_morandi_quota_pair(eff_rem)))
             except curses.error:
                 pass
 
     @staticmethod
-    def _morandi_stat_attrs(
-        cpu_pct: int,
-        mem_mb: float,
-        total_mem_mb: float = 0.0,
-        pressure_level: int = 1,
-    ) -> tuple[int, int, int, int]:
-        """
-        Return `(cpu_lbl_attr, cpu_val_attr, mem_lbl_attr, mem_val_attr)` with Morandi 4-tier colors and ZERO bold.
-        The `cpu ` / `mem ` labels always stay dim gray (`P_STAT_LBL`); only the values move across `P_STAT_T1..T4`.
-        """
-        if cpu_pct < 40:
-            c_val = curses.color_pair(P_STAT_T1)
-        elif cpu_pct < 65:
-            c_val = curses.color_pair(P_STAT_T2)
-        elif cpu_pct < 85:
-            c_val = curses.color_pair(P_STAT_T3)
-        else:
-            c_val = curses.color_pair(P_STAT_T4)
-
-        if pressure_level >= 4:
-            m_val = curses.color_pair(P_STAT_T4)
-        elif pressure_level >= 2:
-            m_val = curses.color_pair(P_STAT_T3)
-        elif total_mem_mb > 0:
-            mem_pct = (mem_mb * 100.0) / total_mem_mb
-            if mem_pct < 50.0:
-                m_val = curses.color_pair(P_STAT_T1)
-            elif mem_pct < 65.0:
-                m_val = curses.color_pair(P_STAT_T2)
-            elif mem_pct < 85.0:
-                m_val = curses.color_pair(P_STAT_T3)
-            else:
-                m_val = curses.color_pair(P_STAT_T4)
-        else:
-            mem_gb = mem_mb / 1024.0
-            if mem_gb < 2.5:
-                m_val = curses.color_pair(P_STAT_T1)
-            elif mem_gb < 4.0:
-                m_val = curses.color_pair(P_STAT_T2)
-            elif mem_gb < 5.5:
-                m_val = curses.color_pair(P_STAT_T3)
-            else:
-                m_val = curses.color_pair(P_STAT_T4)
+    def _morandi_stat_attrs(cpu_pct, mem_mb=0.0, total_mem_mb=0.0, pressure_level=None) -> tuple[int, int, int, int]:
+        """`(cpu_lbl_attr, cpu_val_attr, mem_lbl_attr, mem_val_attr)`, no bold. Labels stay dim gray; the CPU value moves
+        across the four tiers; the memory value follows the kernel pressure only (`mem_mb` / `total_mem_mb` are not
+        read: a full but unpressured machine is not red)."""
         lbl = curses.color_pair(P_STAT_LBL)
-        return lbl, c_val, lbl, m_val
+        return lbl, FooterMixin._cpu_attr(cpu_pct), lbl, FooterMixin._mem_attr(pressure_level)
 
     def _footer_agents(self) -> list[tuple]:
         """Quota footer rows only for agents that have sessions on this machine (running or not); headless script

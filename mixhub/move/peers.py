@@ -7,6 +7,7 @@ the sidebar and the web only ever read that cache (`read_cached`).
 from __future__ import annotations
 
 import json
+import math
 import os
 import shlex
 import subprocess
@@ -19,6 +20,50 @@ POLL_S = 10.0
 STALE_S = 45.0
 SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=1")
 REMOTE_LS = "\"$SHELL\" -lc 'mixhub ls --json'"
+
+
+def _num(v, lo: float = 0.0):
+    """A finite number >= `lo` (not a bool), else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < lo:
+        return None
+    return v
+
+
+def clean_system(raw) -> dict:
+    """The peer's optional `system` block, keeping only what is well formed; a damaged field is dropped on its own."""
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    t = raw.get("cpuTicks")
+    if isinstance(t, (list, tuple)) and len(t) == 4 and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in t):
+        out["cpuTicks"] = list(t)
+    boot = raw.get("bootSec")
+    if isinstance(boot, int) and not isinstance(boot, bool) and boot > 0:
+        out["bootSec"] = boot
+    total = _num(raw.get("memoryTotalMiB"), 1.0)
+    used = _num(raw.get("memoryUsedMiB"))
+    if total is not None and used is not None and used <= total * 1.01:
+        out["memoryTotalMiB"], out["memoryUsedMiB"] = total, used
+    if raw.get("pressure") in (1, 2, 4) and not isinstance(raw.get("pressure"), bool):
+        out["pressure"] = raw["pressure"]
+    return out
+
+
+def cpu_between_polls(prev: dict, cur_system: dict, cur_hostname, cur_at: float):
+    """CPU % between the previous cached sample and this one; `None` (unknown) after a reboot or a different machine,
+    when a counter went back, when no time passed, when the samples are too far apart, or when there is no previous one."""
+    from mixhub.hub.metrics import CPU_SAMPLE_MAX_GAP_S, cpu_percent_between
+    old = prev.get("system") or {}
+    if not old.get("cpuTicks") or not cur_system.get("cpuTicks"):
+        return None
+    if old.get("bootSec") != cur_system.get("bootSec"):
+        return None
+    if prev.get("hostname") and cur_hostname and prev["hostname"] != cur_hostname:
+        return None
+    gap = cur_at - float(prev.get("systemAt") or 0.0)
+    if not 0 < gap <= CPU_SAMPLE_MAX_GAP_S:
+        return None
+    return cpu_percent_between(old["cpuTicks"], cur_system["cpuTicks"])
 
 
 def load_peers(prefs: Optional[dict] = None) -> list:
@@ -64,20 +109,31 @@ def fetch(peer: dict, timeout: float = 8.0, run=subprocess.run) -> dict:
         return {"ok": False, "error": "not JSON (is MixHub on the peer up to date?)", "fetchedAt": t0}
     if not isinstance(data, dict) or data.get("format") != FORMAT or not isinstance(data.get("sessions"), list):
         return {"ok": False, "error": "unsupported list format from peer", "fetchedAt": t0}
-    return {"ok": True, "host": data.get("host"), "hostname": data.get("hostname"), "sessions": data["sessions"], "fetchedAt": t0,
-            "latencyMs": int((time.time() - t0) * 1000)}
+    out = {"ok": True, "host": data.get("host"), "hostname": data.get("hostname"), "sessions": data["sessions"], "fetchedAt": t0,
+           "latencyMs": int((time.time() - t0) * 1000)}
+    system = clean_system(data.get("system"))
+    if system:
+        out["system"] = system
+    return out
 
 
 def write_cache(name: str, result: dict, cache_dir: Optional[str] = None) -> None:
     d = cache_dir or _cache_dir()
     path = os.path.join(d, name + ".json")
     prev = read_cached(name, cache_dir=d)
-    if not result.get("ok") and prev.get("sessions"):
-        # Keep the last good list visible (marked stale) instead of blanking the section on one failed poll
+    if not result.get("ok") and prev.get("lastGoodAt"):
+        # Keep the last good snapshot (marked stale) instead of blanking the section on one failed poll
         keep = {k: prev[k] for k in ("host", "hostname") if prev.get(k) and not result.get(k)}
-        result = {**result, **keep, "sessions": prev["sessions"], "lastGoodAt": prev.get("lastGoodAt") or prev.get("fetchedAt")}
+        for k in ("system", "systemAt", "cpuPercent"):
+            if k in prev:
+                keep[k] = prev[k]
+        result = {**result, **keep, "sessions": prev.get("sessions") or [], "lastGoodAt": prev["lastGoodAt"]}
     elif result.get("ok"):
         result = {**result, "lastGoodAt": result["fetchedAt"]}
+        if result.get("system"):
+            result["systemAt"] = result["fetchedAt"]
+            result["cpuPercent"] = cpu_between_polls(prev, result["system"], result.get("hostname"), result["fetchedAt"])
+        # a good answer without `system` (the peer was downgraded) leaves no old figures behind
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(result, f, ensure_ascii=False)
@@ -96,6 +152,27 @@ def read_cached(name: str, cache_dir: Optional[str] = None, now: Optional[float]
     d.setdefault("sessions", [])
     d["stale"] = (now - float(d.get("lastGoodAt") or 0)) > STALE_S
     return d
+
+
+def machine_status(cached: dict, now: Optional[float] = None) -> dict:
+    """What a machine's status line shows, from `read_cached()`: `state` is `connecting`, `ok`, `nodata`, `retry`, `stale`
+    or `offline`, `age` the seconds since the last good poll. Numbers (`cpu`, `used`, `total`, `pressure`; `None` = unknown)
+    only come with `ok`: an old sample says nothing about the machine's room now."""
+    now = time.time() if now is None else now
+    last_good = cached.get("lastGoodAt")
+    if not last_good:
+        err = str(cached.get("error") or "")
+        return {"state": "connecting" if not err or err == "not polled yet" else "offline", "age": None}
+    age = max(0.0, now - float(last_good))
+    if age > STALE_S:
+        return {"state": "stale" if cached.get("ok") else "offline", "age": age}
+    if not cached.get("ok"):
+        return {"state": "retry", "age": age}
+    sysd = cached.get("system") or {}
+    if not sysd:
+        return {"state": "nodata", "age": age}
+    return {"state": "ok", "age": age, "cpu": cached.get("cpuPercent"), "used": sysd.get("memoryUsedMiB"),
+            "total": sysd.get("memoryTotalMiB"), "pressure": sysd.get("pressure")}
 
 
 class PeerPoller:

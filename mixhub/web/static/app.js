@@ -387,6 +387,35 @@ function toggleSidebar(force) {
   $('collapse').setAttribute('aria-expanded', String(!state.sidebarCollapsed));
   localStorage.setItem('hub.sidebarCollapsed', String(state.sidebarCollapsed));
 }
+function renderMachines(list) {
+  const box = $('machines');
+  if (!box) return;
+  const gib = (mib, dec) => (mib / 1024).toFixed(dec ? 1 : 0);
+  const age = sec => sec == null ? '' : sec < 90 ? Math.max(1, sec) + 's' : sec < 5400 ? Math.round(sec / 60) + 'm' : Math.round(sec / 3600) + 'h';
+  const rows = (Array.isArray(list) ? list : []).map(m => {
+    const row = document.createElement('div'); row.className = 'machine-row';
+    const name = document.createElement('span'); name.className = 'm-name';
+    name.textContent = m.local ? t('web.machine.local') : m.name;
+    const cpu = document.createElement('span'); cpu.className = 'm-cpu';
+    const mem = document.createElement('span'); mem.className = 'm-mem';
+    if (m.status === 'ok') {
+      cpu.textContent = m.cpuPercent == null ? '--%' : m.cpuPercent + '%';
+      const hasMem = m.memoryUsedMiB != null && m.memoryTotalMiB;
+      const mark = {1: '', 2: '!', 4: '!!'}[m.pressure] ?? '?';
+      mem.textContent = (hasMem ? gib(m.memoryUsedMiB, true) + '/' + gib(m.memoryTotalMiB, false) + 'G' : '--') + mark;
+      mem.className += ' p' + ([1, 2, 4].includes(m.pressure) ? m.pressure : 'x');
+      if (mark) mem.title = t(m.pressure === 2 ? 'web.machine.pressure_warn' : m.pressure === 4 ? 'web.machine.pressure_critical' : 'web.machine.pressure_unknown');
+    } else {
+      const label = {connecting: t('web.machine.connecting'), nodata: t('web.machine.no_data'), retry: t('web.machine.retry', {age: age(m.ageSec)}),
+                     stale: t('web.machine.stale', {age: age(m.ageSec)}), offline: t('web.machine.offline', {age: age(m.ageSec)})}[m.status] || '';
+      mem.textContent = label; mem.className += ' dim';
+    }
+    row.append(name, cpu, mem);
+    return row;
+  });
+  box.replaceChildren(...rows);
+  box.hidden = !rows.length;
+}
 async function refresh() {
   const seq = ++listSequence;
   const data = await api('/api/sessions?show_temp=1'); if (seq !== listSequence) return;
@@ -398,11 +427,13 @@ async function refresh() {
   }
   $('live-stats').textContent = t('web.live_count', {n: data.counts.live});  // sessions, as the sidebar's Active
   const memEl = $('live-mem-pill');
-  if (memEl) {
+  if (memEl) memEl.hidden = true;
+  {
+    // the sessions' own memory (what the sidebar of older versions showed as the machine's) stays one hover away
     const mb = data.counts.liveMemoryMB || 0;
-    memEl.hidden = mb <= 0;
-    memEl.textContent = ' · ' + (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
+    $('live-stats').title = mb > 0 ? t('web.live_mem_title', {mem: mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB'}) : '';
   }
+  renderMachines(data.machines);
   $('hibernate-idle').disabled = !data.sessions.some(s => s.processes.some(p => p.status === 'idle' && p.resident));
   $('source-warning').hidden = !data.warnings.length; $('source-warning').textContent = data.warnings.join('  ');
   // Unified left-to-right order: Claude -> Codex -> OpenCode -> Gemini (count non-temp main sessions unless showTemp is checked)

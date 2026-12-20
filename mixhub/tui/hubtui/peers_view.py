@@ -66,6 +66,10 @@ def _peer_session(peer: dict, raw: dict, cached: dict) -> dict:
     home = os.path.expanduser("~")
     # what unread and the completion bell read; an older peer sends none, and nothing is made up for it
     attn = {k: raw[k] for k in ("attentionAt", "lastUserAt", "hasAssistantReply", "tailStatus") if raw.get(k) is not None}
+    # RSS of the session's recognised processes on the peer (only when it sent one); shown for the selected row
+    rss = raw.get("rssMiB")
+    if isinstance(rss, (int, float)) and not isinstance(rss, bool) and rss > 0:
+        attn["rss_mb"] = float(rss)
     return {
         **attn,
         "tool": tool,
@@ -139,13 +143,15 @@ class PeerViewMixin:
             return []
         self._ensure_peer_poller()
         cache_dir = getattr(self, "_peer_cache_dir", None)
-        out, labels = [], {}
+        out, labels, snaps = [], {}, {}
         for p in cfg:
             cached = _peers.read_cached(p["name"], cache_dir=cache_dir)
+            snaps[p["name"]] = cached
             labels[p["name"]] = peer_status_label(p["name"], cached)
             rows = [_peer_session(p, raw, cached) for raw in cached.get("sessions") or [] if isinstance(raw, dict) and raw.get("id")]
             out.extend(pick_peer_sessions(rows))
         self._peer_labels = labels
+        self._peer_cached = snaps  # the footer's machine row reads this (never the disk)
         return out
 
     def _peer_display_rows(self) -> list:

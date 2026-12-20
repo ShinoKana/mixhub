@@ -45,7 +45,7 @@ from mixhub.tui.core.style import (
     resolve_title_fade_pair,
 )
 from mixhub.tui.quota import get_cli_quota_summary
-from mixhub.tui.sidebar_rows import layout_sidebar_row_32, render_sidebar_row_cells, sidebar_filter_tab_ranges
+from mixhub.tui.sidebar_rows import layout_sidebar_row_32, render_sidebar_row_cells, rss_label, sidebar_filter_tab_ranges, with_rss
 from mixhub.tui.web import WEB_LINK_LABEL
 from mixhub.tui.widgets.preview_bar import MSG_MOVE_RACE
 
@@ -242,27 +242,7 @@ class DrawMixin:
                     pass
             else:
                 hdr_w = left_w
-                cpu_pct = self._get_cached_cpu_percent(now_mono)
-                has_manual_live_mem = (
-                    "liveMemoryMB" in c
-                    and c.get("liveMemoryMB") != getattr(self, "_last_refreshed_live_mem", None)
-                )
-                if is_legacy_single_mock or has_manual_live_mem:
-                    mem_mb = float(c.get("liveMemoryMB", 0.0))
-                    tot_mb = 0.0
-                    c_lbl_attr, c_val_attr, m_lbl_attr, m_val_attr = self._morandi_stat_attrs(cpu_pct, mem_mb)
-                else:
-                    sys_m = self._get_cached_system_metrics(now_mono)
-                    mem_mb = float(c.get("sysMemoryUsedMB") or sys_m.get("sysMemoryUsedMB") or c.get("liveMemoryMB", 0.0))
-                    tot_mb = float(c.get("sysMemoryTotalMB") or sys_m.get("sysMemoryTotalMB") or 0.0)
-                    pres_lvl = int(c.get("sysMemoryPressureLevel") or sys_m.get("sysMemoryPressureLevel") or 1)
-                    c_lbl_attr, c_val_attr, m_lbl_attr, m_val_attr = self._morandi_stat_attrs(
-                        cpu_pct, mem_mb, total_mem_mb=tot_mb, pressure_level=pres_lvl
-                    )
-                if not (is_legacy_single_mock or has_manual_live_mem) and tot_mb > 0:
-                    mem_val = f"{min(99, max(1, int(round(mem_mb * 100.0 / tot_mb))))}%"
-                else:
-                    mem_val = f"{mem_mb / 1024:.1f}G" if mem_mb >= 1000 else f"{mem_mb:.0f}M"
+                cpu_val_s, mem_val, c_lbl_attr, c_val_attr, m_lbl_attr, m_val_attr = self._legacy_stats(now_mono)
                 w_attr = (curses.color_pair(P_WHITE) | curses.A_BOLD) if work_n > 0 else curses.color_pair(P_DIM)
                 w_part = f"◈ {work_n}"
 
@@ -296,7 +276,6 @@ class DrawMixin:
                     try:
                         self.stdscr.addstr(0, toggle_x, "◧", icon_attr)
                         self.stdscr.addstr(1, 2, w_part, w_attr)
-                        cpu_val_s = f"{cpu_pct}%"
                         mem_x = max(16, hdr_w - disp_width(mem_val) - 2)
                         mem_lbl_x = max(12, mem_x - 4)
                         cpu_val_x = max(9, mem_lbl_x - disp_width(cpu_val_s) - 1)
@@ -390,6 +369,8 @@ class DrawMixin:
                 row_src = {**s, "title": "↗ " + str(s.get("title") or "")} if s.get("_peer") else (
                     {**s, "title": "→ " + str(s.get("title") or "")} if self.moved_peer_of(s) else s)
                 cells = row_layout_fn(row_src, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
+                if (is_sel or is_hov) and not is_legacy_single_mock:
+                    cells = with_rss(cells, str(row_src.get("title") or ""), rss_label(s))  # memory of the row being looked at
                 # Right-hand timestamp color priority (legacy single mock keeps amber `P_WAIT | A_BOLD`).
                 # Otherwise 5-state zero-bold Morandi palette on `age_col` via `STATE_AGE_COLOR` (NEVER `A_BOLD`):
                 # 1) wait_input: warm sand yellow 180 (P_STAT_T3, stays 180 when selected);
@@ -446,6 +427,8 @@ class DrawMixin:
                     else:
                         title_attr = curses.color_pair(P_WHITE if is_bright_title else P_UNSEL) | bold_bit
                         self.stdscr.addstr(ry, cells["title_x"], cells["t_cell"], title_attr)
+                    if cells.get("rss_label"):
+                        self.stdscr.addstr(ry, cells["rss_x"], cells["rss_label"], curses.color_pair(P_META))
                     age_x = cells["age_x"]
                     is_pinned = bool(s.get("pinned"))
                     if show_row_actions:
@@ -691,33 +674,42 @@ class DrawMixin:
                 tog_sym = "▸" if q_collapsed else "▴"
                 tog_hov = hy == h - 1 and 0 <= hx <= 4
                 tog_attr = (curses.color_pair(P_WHITE) | curses.A_BOLD) if tog_hov else curses.color_pair(P_DIM)
-                cpu_val_s = f"{cpu_pct}%"
-                try:
-                    self.stdscr.addstr(h - 1, 2, tog_sym, tog_attr)
-                    self.stdscr.addstr(h - 1, 4, "cpu ", c_lbl_attr)
-                    self.stdscr.addstr(h - 1, 8, cpu_val_s, c_val_attr)
-                    mem_lbl_x = 8 + disp_width(cpu_val_s) + 2
-                    mem_val_x = mem_lbl_x + 4
-                    stat_end = 8 + disp_width(cpu_val_s)
-                    if mem_val_x + disp_width(mem_val) < left_w:
-                        self.stdscr.addstr(h - 1, mem_lbl_x, "mem ", m_lbl_attr)
-                        self.stdscr.addstr(h - 1, mem_val_x, mem_val, m_val_attr)
-                        stat_end = mem_val_x + disp_width(mem_val)
-                    # `↗ web` right-aligned to col `left_w - 3` (col 29: same right edge as `◧` and the quota `10/28`),
-                    # dim like the `cpu`/`mem` labels; opens the Web UI on the selected session (root on Home)
-                    web_x = left_w - 2 - disp_width(WEB_LINK_LABEL)
-                    if web_x >= stat_end + 2:
-                        web_hov = hy == (h - 1) and (web_x - 1) <= hx <= (left_w - 2)
-                        if web_hov:
-                            self.stdscr.addstr(
-                                h - 1, web_x - 1, f" {WEB_LINK_LABEL} ", curses.color_pair(P_USER_BOX) | curses.A_BOLD
-                            )
-                        else:
-                            self.stdscr.addstr(h - 1, web_x, WEB_LINK_LABEL, curses.color_pair(P_STAT_LBL))
-                        self._web_link_hit = (h - 1, web_x - 1, left_w - 2)
-                except curses.error:
-                    pass
-                # Row h-3 is fixed blank breathing space; Row h-2 renders zero-text Occam's Razor quota (clickable to cycle mode 0/1/2)
+                peer_m = self._footer_peer_machine()
+                if peer_m is not None:
+                    # Two machines: one row each (the peer above `Local`); the quota above them
+                    self._footer_machine_rows = 2
+                    self._draw_machine_row(h - 2, peer_m[0], peer_m[1], left_w)
+                    self._draw_machine_row(h - 1, "Local", self._local_machine_status(now_mono), left_w,
+                                           toggle="▸" if q_collapsed else "▴", web=True, hx=hx, hy=hy)
+                else:
+                    self._footer_machine_rows = 1
+                    cpu_val_s, mem_val, c_lbl_attr, c_val_attr, m_lbl_attr, m_val_attr = self._legacy_stats(now_mono)
+                    try:
+                        self.stdscr.addstr(h - 1, 2, tog_sym, tog_attr)
+                        self.stdscr.addstr(h - 1, 4, "cpu ", c_lbl_attr)
+                        self.stdscr.addstr(h - 1, 8, cpu_val_s, c_val_attr)
+                        mem_lbl_x = 8 + disp_width(cpu_val_s) + 2
+                        mem_val_x = mem_lbl_x + 4
+                        stat_end = 8 + disp_width(cpu_val_s)
+                        if mem_val_x + disp_width(mem_val) < left_w:
+                            self.stdscr.addstr(h - 1, mem_lbl_x, "mem ", m_lbl_attr)
+                            self.stdscr.addstr(h - 1, mem_val_x, mem_val, m_val_attr)
+                            stat_end = mem_val_x + disp_width(mem_val)
+                        # `↗ web` right-aligned to col `left_w - 3` (col 29: same right edge as `◧` and the quota `10/28`),
+                        # dim like the `cpu`/`mem` labels; opens the Web UI on the selected session (root on Home)
+                        web_x = left_w - 2 - disp_width(WEB_LINK_LABEL)
+                        if web_x >= stat_end + 2:
+                            web_hov = hy == (h - 1) and (web_x - 1) <= hx <= (left_w - 2)
+                            if web_hov:
+                                self.stdscr.addstr(
+                                    h - 1, web_x - 1, f" {WEB_LINK_LABEL} ", curses.color_pair(P_USER_BOX) | curses.A_BOLD
+                                )
+                            else:
+                                self.stdscr.addstr(h - 1, web_x, WEB_LINK_LABEL, curses.color_pair(P_STAT_LBL))
+                            self._web_link_hit = (h - 1, web_x - 1, left_w - 2)
+                    except curses.error:
+                        pass
+                # Rows above the machine rows: zero-text Occam's Razor quota (clickable to cycle mode 0/1/2)
                 if not q_collapsed and h >= 14:
                     self._draw_footer_quota(h, left_w)
             else:

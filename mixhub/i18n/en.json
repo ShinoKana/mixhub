@@ -224,5 +224,16 @@
  "web.hint.search": "Search",
  "web.hint.sidebar": "Sidebar",
  "web.hint.settings": "Settings",
- "web.recent_sessions": "Recent sessions"
+ "web.recent_sessions": "Recent sessions",
+ "web.machines": "Machines",
+ "web.machine.local": "Local",
+ "web.machine.connecting": "connecting",
+ "web.machine.no_data": "no data",
+ "web.machine.retry": "retry {age}",
+ "web.machine.stale": "stale {age}",
+ "web.machine.offline": "offline {age}",
+ "web.machine.pressure_warn": "Memory pressure: warning",
+ "web.machine.pressure_critical": "Memory pressure: critical",
+ "web.machine.pressure_unknown": "Memory pressure unknown",
+ "web.live_mem_title": "Memory of the running sessions: {mem}"
 }

@@ -90,3 +90,91 @@ def test_remote_command_uses_the_peers_login_shell_not_zsh(tmp_path):
     env = {**os.environ, "SHELL": shutil.which("sh"), "PATH": "%s:%s" % (tmp_path, os.environ["PATH"])}
     r = subprocess.run(["sh", "-c", P.remote("mixhub ls --json")], capture_output=True, text=True, env=env)
     assert r.stdout.strip() == "ran ls --json"
+
+
+# ---- machine status (CPU / memory) ---------------------------------------------------------------------------------
+
+def _ok(t, ticks, **sys_kw):
+    system = {"cpuTicks": ticks, "bootSec": 1000, "memoryUsedMiB": 40000.0, "memoryTotalMiB": 49152.0, "pressure": 1, **sys_kw}
+    return {"ok": True, "host": "Remote", "hostname": "mini", "sessions": [], "fetchedAt": t, "system": system}
+
+
+def test_fetch_keeps_and_validates_system():
+    good = {"cpuTicks": [1, 2, 3, 0], "bootSec": 5, "memoryUsedMiB": 100.5, "memoryTotalMiB": 200, "pressure": 4}
+    run = lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps({"format": 1, "sessions": [], "system": good}), stderr="")
+    assert P.fetch(PEER, run=run)["system"] == good
+    bad = {"cpuTicks": [1, 2, 3], "bootSec": "x", "memoryUsedMiB": -1, "memoryTotalMiB": 200, "pressure": 3}
+    run = lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps({"format": 1, "sessions": [{"id": "x"}], "system": bad}), stderr="")
+    r = P.fetch(PEER, run=run)
+    assert r["ok"] and r["sessions"] == [{"id": "x"}] and "system" not in r  # damaged metrics dropped, sessions kept
+
+
+def test_peer_cpu_first_read_unknown_second_read_is_computed_without_loadavg(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(os, "getloadavg", lambda: (_ for _ in ()).throw(AssertionError("load average used")))
+    d = str(tmp_path)
+    P.write_cache("Remote", _ok(1000.0, [100, 50, 850, 0]), cache_dir=d)
+    c = P.read_cached("Remote", cache_dir=d, now=1001.0)
+    assert c["cpuPercent"] is None and P.machine_status(c, 1001.0)["cpu"] is None  # `--%`
+    P.write_cache("Remote", _ok(1010.0, [200, 100, 1000, 0]), cache_dir=d)  # +100 user +50 system +150 idle -> 50 %
+    c = P.read_cached("Remote", cache_dir=d, now=1011.0)
+    assert c["cpuPercent"] == 50
+    st = P.machine_status(c, 1011.0)
+    assert (st["state"], st["cpu"], st["used"], st["total"], st["pressure"]) == ("ok", 50, 40000.0, 49152.0, 1)
+
+
+def test_peer_cpu_unknown_after_reboot_counter_regress_zero_delta_or_long_gap(tmp_path):
+    d = str(tmp_path)
+    for second, t in ((_ok(1010.0, [200, 100, 1000, 0], bootSec=2000), 1010.0),   # rebooted
+                      (_ok(1010.0, [90, 100, 1000, 0]), 1010.0),                  # a counter went back
+                      (_ok(1010.0, [100, 50, 850, 0]), 1010.0),                   # nothing elapsed
+                      (_ok(1100.0, [200, 100, 1000, 0]), 1100.0)):                # 100 s apart
+        P.write_cache("Remote", _ok(1000.0, [100, 50, 850, 0]), cache_dir=d)
+        P.write_cache("Remote", second, cache_dir=d)
+        assert P.read_cached("Remote", cache_dir=d, now=t)["cpuPercent"] is None
+
+
+def test_peer_with_no_sessions_still_keeps_its_last_good_snapshot_and_numbers(tmp_path):
+    d = str(tmp_path)
+    P.write_cache("Remote", _ok(1000.0, [100, 50, 850, 0]), cache_dir=d)  # no sessions at all
+    P.write_cache("Remote", {"ok": False, "error": "timeout", "fetchedAt": 1020.0}, cache_dir=d)
+    c = P.read_cached("Remote", cache_dir=d, now=1020.0)
+    assert c["lastGoodAt"] == 1000.0 and c["system"]["memoryTotalMiB"] == 49152.0
+    assert P.machine_status(c, 1020.0)["state"] == "retry"
+    assert P.machine_status(P.read_cached("Remote", cache_dir=d, now=1060.0), 1060.0)["state"] == "offline"
+
+
+def test_a_good_answer_without_system_clears_the_old_figures(tmp_path):
+    d = str(tmp_path)
+    P.write_cache("Remote", _ok(1000.0, [100, 50, 850, 0]), cache_dir=d)
+    P.write_cache("Remote", {"ok": True, "host": "Remote", "sessions": [], "fetchedAt": 1010.0}, cache_dir=d)
+    c = P.read_cached("Remote", cache_dir=d, now=1011.0)
+    assert "system" not in c and c.get("cpuPercent") is None
+    assert P.machine_status(c, 1011.0)["state"] == "nodata"
+
+
+def test_machine_status_states(tmp_path):
+    d = str(tmp_path)
+    assert P.machine_status(P.read_cached("Remote", cache_dir=d), 5.0)["state"] == "connecting"
+    P.write_cache("Remote", {"ok": False, "error": "ssh: refused", "fetchedAt": 1.0}, cache_dir=d)
+    assert P.machine_status(P.read_cached("Remote", cache_dir=d, now=2.0), 2.0)["state"] == "offline"
+    P.write_cache("Remote", _ok(1000.0, [1, 1, 1, 0]), cache_dir=d)
+    assert P.machine_status(P.read_cached("Remote", cache_dir=d, now=1052.0), 1052.0)["state"] == "stale"  # poller stopped
+
+
+def test_web_machines_summary_has_display_fields_only(tmp_path, monkeypatch):
+    from unittest import mock
+    from mixhub.web.handler import machines_summary
+    d = str(tmp_path)
+    P.write_cache("Remote", _ok(1000.0, [1, 1, 1, 0]), cache_dir=d)
+    real = P.read_cached
+    monkeypatch.setattr(P, "read_cached", lambda name, **kw: real(name, cache_dir=d, now=1005.0))
+    monkeypatch.setattr(P, "time", SimpleNamespace(time=lambda: 1005.0))
+    monkeypatch.setattr(P, "load_peers", lambda prefs=None: [PEER])
+    hub = mock.MagicMock()
+    hub.get_system_resource_metrics.return_value = {"sysCpuPercent": 32, "sysMemoryUsedMB": 100.0, "sysMemoryTotalMB": 200.0, "sysMemoryPressureLevel": 2}
+    got = machines_summary(hub)
+    assert [m["name"] for m in got] == ["Remote", "Local"] and got[1]["local"] is True
+    assert got[0]["status"] == "ok" and got[0]["memoryTotalMiB"] == 49152.0 and got[0]["cpuPercent"] is None
+    assert "ssh" not in json.dumps(got) and "cpuTicks" not in json.dumps(got) and "sessions" not in json.dumps(got)
+    assert got[1]["pressure"] == 2

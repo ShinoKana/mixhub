@@ -224,5 +224,16 @@
  "web.hint.search": "搜索",
  "web.hint.sidebar": "侧边栏",
  "web.hint.settings": "设置",
- "web.recent_sessions": "最近会话"
+ "web.recent_sessions": "最近会话",
+ "web.machines": "机器",
+ "web.machine.local": "本机",
+ "web.machine.connecting": "连接中",
+ "web.machine.no_data": "无数据",
+ "web.machine.retry": "重试 {age}",
+ "web.machine.stale": "已过期 {age}",
+ "web.machine.offline": "离线 {age}",
+ "web.machine.pressure_warn": "内存压力：警告",
+ "web.machine.pressure_critical": "内存压力：严重",
+ "web.machine.pressure_unknown": "内存压力未知",
+ "web.live_mem_title": "运行中会话的内存：{mem}"
 }

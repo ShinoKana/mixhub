@@ -769,7 +769,9 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
             # 4: Verify clean Row 0 (`◈ N` on left, `◧ ✕` on right), Row 1 `─` divider,
             # Row 2 clickable `✎  New session` directly above `▾ Active`, and Morandi 4-tier zero-bold `cpu / mem` at bottom Row h-1
             sb_app = self._make_tui(height=30, width=32, sidebar_only=True)
-            sb_app.counts["liveMemoryMB"] = 2150.0
+            sb_app._sys_metrics_ts, sb_app._sys_metrics_val = time.monotonic() + 1e9, {
+                "sysCpuPercent": 12, "sysMemoryUsedMB": 3440.0, "sysMemoryTotalMB": 16384.0, "sysMemoryPercent": 21,
+                "sysMemoryPressureLevel": 1}
             with patch.object(sb_app, "_rebalance_sidebar_width_if_needed"):
                 sb_app.stdscr.addstr.reset_mock()
                 sb_app.draw()
@@ -791,17 +793,17 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 self.assertEqual(row2_calls.get(2), "✎  New session")
                 self.assertIn("cpu ", row29_calls.values())
                 self.assertIn("mem ", row29_calls.values())
-                self.assertIn("2.1G", row29_calls.values())
+                self.assertIn("21%", row29_calls.values())
                 self.assertFalse(any("◇" in str(v) for v in row0_calls.values()))
 
                 # Verify Morandi 4-tier zero-bold palette (`_morandi_stat_attrs`) never uses A_BOLD
                 for cpu_v, mem_v, exp_c_pair, exp_m_pair in (
-                    (15, 1800.0, tui.P_STAT_T1, tui.P_STAT_T1),
-                    (50, 3200.0, tui.P_STAT_T2, tui.P_STAT_T2),
-                    (75, 4800.0, tui.P_STAT_T3, tui.P_STAT_T3),
-                    (92, 6100.0, tui.P_STAT_T4, tui.P_STAT_T4),
+                    (15, 1, tui.P_STAT_T1, tui.P_STAT_T1),
+                    (50, 1, tui.P_STAT_T2, tui.P_STAT_T1),
+                    (75, 2, tui.P_STAT_T3, tui.P_STAT_T3),
+                    (92, 4, tui.P_STAT_T4, tui.P_STAT_T4),
                 ):
-                    cl_a, cv_a, ml_a, mv_a = sb_app._morandi_stat_attrs(cpu_v, mem_v)
+                    cl_a, cv_a, ml_a, mv_a = sb_app._morandi_stat_attrs(cpu_v, pressure_level=mem_v)
                     self.assertEqual(cv_a, color(exp_c_pair))
                     self.assertEqual(mv_a, color(exp_m_pair))
                     for a in (cl_a, cv_a, ml_a, mv_a):
@@ -2735,7 +2737,8 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 dict(cpu_pct=50, mem_mb=3000.0),
                 dict(cpu_pct=70, mem_mb=5000.0),
                 dict(cpu_pct=95, mem_mb=7000.0),
-                dict(cpu_pct=95, mem_mb=15000.0, total_mem_mb=16384.0),
+                dict(cpu_pct=95, mem_mb=15000.0, total_mem_mb=16384.0, pressure_level=1),
+                dict(cpu_pct=None, mem_mb=0.0),
                 dict(cpu_pct=30, mem_mb=8000.0, total_mem_mb=16384.0, pressure_level=2),
                 dict(cpu_pct=99, mem_mb=8000.0, total_mem_mb=16384.0, pressure_level=4),
             )
@@ -2747,6 +2750,11 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
             # Only the values escalate (to the coral tier here)
             _, c_val, _, m_val = app._morandi_stat_attrs(99, 8000.0, total_mem_mb=16384.0, pressure_level=4)
             self.assertEqual((c_val, m_val), (color(tui.P_STAT_T4), color(tui.P_STAT_T4)))
+            # memory colors by pressure alone: 15 GB of 16 under normal pressure is not red; unknown pressure is dim
+            _, _, _, m_full = app._morandi_stat_attrs(95, 15000.0, total_mem_mb=16384.0, pressure_level=1)
+            self.assertEqual(m_full, color(tui.P_STAT_T1))
+            _, c_none, _, m_none = app._morandi_stat_attrs(None, 1.0)
+            self.assertEqual((c_none, m_none), (color(tui.P_DIM), color(tui.P_DIM)))
 
     def test_12_row0_left_filter_trigger_and_filter_popover(self):
         color = lambda p: p << 8

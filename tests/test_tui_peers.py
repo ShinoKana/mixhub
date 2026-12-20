@@ -157,6 +157,117 @@ class PeersTuiTest(unittest.TestCase):
         self.assertNotIn("hasAssistantReply", rows["old-peer"])
         self.assertNotIn("attentionAt", rows["old-peer"])
 
+    # --- machine rows in the footer (CPU / memory) ----------------------------------------------------------
+    def put_system(self, app, ticks, at, **kw):
+        sysd = {"cpuTicks": ticks, "bootSec": 77, "memoryUsedMiB": 45 * 1024.0, "memoryTotalMiB": 48 * 1024.0, "pressure": 1}
+        sysd.update(kw)
+        P.write_cache("Remote", {"ok": True, "host": "Remote", "hostname": "mini", "sessions": [], "fetchedAt": at,
+                                 "system": sysd}, cache_dir=self.cache)
+        app.refresh_data(force=True)
+
+    def footer_rows(self, app, h=30):
+        app.stdscr.getmaxyx.return_value = (h, 32)
+        app._sys_metrics_ts, app._sys_metrics_val = time.monotonic() + 1e9, {
+            "sysCpuPercent": 32, "sysMemoryUsedMB": 14.8 * 1024, "sysMemoryTotalMB": 16384.0, "sysMemoryPercent": 90,
+            "sysMemoryPressureLevel": 2}
+        with patch("tui.curses.color_pair", side_effect=lambda p: p << 8), patch.object(app, "_rebalance_sidebar_width_if_needed"):
+            app.stdscr.addstr.reset_mock()
+            app.draw()
+        rows = {}
+        for c in app.stdscr.addstr.call_args_list:
+            y, x, text = c.args[:3]
+            rows.setdefault(y, {})[x] = (text, c.args[3] if len(c.args) > 3 else 0)
+        return rows
+
+    def line(self, row):
+        out = [" "] * 32
+        for x, (text, _) in sorted(row.items()):
+            for i, ch in enumerate(text):
+                if x + i < 32:
+                    out[x + i] = ch
+        return "".join(out).rstrip()
+
+    def test_footer_one_row_per_machine_and_cpu_is_unknown_on_the_first_read_then_computed(self):
+        app = self.make()
+        now = time.time()
+        with patch("os.getloadavg", side_effect=AssertionError("load average")):
+            self.put_system(app, [100, 50, 850, 0], now - 10)
+            rows = self.footer_rows(app)
+            self.assertEqual(self.line(rows[28]), "   Remo…  --% 45.0/48G")
+            self.assertEqual(self.line(rows[29])[:23], " ▴ Local  32% 14.8/16G!")
+            self.assertEqual(rows[29][25][0], tui.WEB_LINK_LABEL)
+            self.put_system(app, [200, 100, 1000, 0], now - 1)
+            self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo…  50% 45.0/48G")
+
+    def test_memory_is_colored_by_pressure_not_by_how_full_it_is(self):
+        app = self.make()
+        self.put_system(app, [1, 1, 1, 0], time.time() - 1)  # 45 of 48 GB, pressure normal
+        rows = self.footer_rows(app)
+        self.assertEqual(rows[28][14], ("45.0/48G", tui.P_STAT_T1 << 8))
+        self.assertEqual(rows[29][14], ("14.8/16G!", tui.P_STAT_T3 << 8))  # the local machine is under warn pressure
+        self.put_system(app, [1, 1, 1, 0], time.time() - 1, pressure=4)
+        self.assertEqual(self.footer_rows(app)[28][14], ("45.0/48G!!", tui.P_STAT_T4 << 8))
+        self.put_system(app, [1, 1, 1, 0], time.time() - 1, pressure=None)
+        self.assertEqual(self.footer_rows(app)[28][14], ("45.0/48G?", tui.P_DIM << 8))
+
+    def test_footer_offline_and_stale_show_no_numbers(self):
+        app = self.make(ago=0)
+        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo… no data")  # an older peer: sessions only
+        self.put_system(app, [1, 1, 1, 0], time.time() - 80)
+        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo… stale 80s")
+        P.write_cache("Remote", {"ok": False, "error": "timeout", "fetchedAt": time.time()}, cache_dir=self.cache)
+        app.refresh_data(force=True)
+        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo… offline 80s")
+
+    def test_footer_without_peers_keeps_the_single_machine_row_and_the_quota_place(self):
+        app = self.make(peers=False)
+        rows = self.footer_rows(app)
+        self.assertEqual(self.line(rows[29])[:20], "  ▴ cpu 32%  mem 90%")
+        self.assertNotIn("Local", "".join(t for r in rows.values() for t, _ in r.values()))
+
+    def test_footer_fits_32_columns_and_tight_heights(self):
+        app = self.make()
+        self.put_system(app, [1, 1, 1, 0], time.time() - 1, pressure=4, memoryUsedMiB=47.8 * 1024)
+        for h in (16, 14, 12):
+            rows = self.footer_rows(app, h=h)
+            self.assertIn("Remo…", self.line(rows[h - 2]))
+            self.assertIn("Local", self.line(rows[h - 1]))
+            for r in rows.values():
+                for x, (text, _) in r.items():
+                    self.assertLessEqual(x + tui.disp_width(text), 32)
+
+    def test_clicking_a_machine_row_collapses_quota_and_machines_stay(self):
+        app = self.make()
+        self.footer_rows(app)
+        before = bool(getattr(app, "footer_quota_collapsed", False))
+        app._handle_mouse(parsed_event=(0, 6, 28, False))
+        self.assertNotEqual(bool(app.footer_quota_collapsed), before)
+        rows = self.footer_rows(app)
+        self.assertIn("Remo…", self.line(rows[28]))
+        self.assertIn("Local", self.line(rows[29]))
+
+    def test_peer_session_rss_comes_through(self):
+        app = self.make(sessions=[raw(rssMiB=812.4), raw("no-rss")])
+        rows = {s["_peer"]["id"]: s for s in app.sessions if s.get("_peer")}
+        self.assertEqual(rows[RID]["rss_mb"], 812.4)
+        self.assertNotIn("rss_mb", rows["no-rss"])
+
+    def test_selected_running_session_shows_its_rss_and_others_do_not(self):
+        app = self.make(sessions=[raw(rssMiB=1300.0), raw("quiet", title="Quiet one"), raw("dead", isLive=False, title="Dead one", rssMiB=50.0)])
+        idx = next(i for i, s in enumerate(app.sessions) if s.get("_peer", {}).get("id") == RID)
+        quiet = next(i for i, s in enumerate(app.sessions) if s.get("_peer", {}).get("id") == "quiet")
+        dead = next(i for i, s in enumerate(app.sessions) if s.get("_peer", {}).get("id") == "dead")
+        for sel, want in ((-1, None), (idx, "1.3G"), (quiet, None), (dead, None)):
+            app.selected_idx = sel
+            texts = self.drawn_texts(app)
+            self.assertEqual("1.3G" in texts, want == "1.3G", (sel, texts))
+            self.assertFalse(any(t in ("0M", "50M") for t in texts))
+        app.selected_idx = idx
+        self.drawn_texts(app)
+        calls = [c.args for c in app.stdscr.addstr.call_args_list if len(c.args) > 2 and c.args[2] == "1.3G"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1] + 4, 5 + 21)  # right end of the title area (cols 5..25); the age column is not moved
+
     def test_click_selects_peer_row_and_writes_peer_selection(self):
         app = self.make(sessions=[raw(isLive=False, agentState="done_idle", inMixHubWindow=False)])
         list_top, _, _ = app._list_bounds(30)

@@ -401,9 +401,10 @@ class MouseMixin:
             if web_hit is not None and my == web_hit[0] and web_hit[1] <= mx <= web_hit[2]:
                 self._open_web_archive()
                 return
-            if my == h - 1:
+            machine_rows = int(getattr(self, "_footer_machine_rows", 1))  # the machine rows toggle; the quota rows above cycle
+            if my >= h - machine_rows:
                 self.footer_quota_collapsed = not bool(getattr(self, "footer_quota_collapsed", False))
-            elif my < h - 1 and not getattr(self, "footer_quota_collapsed", False):
+            elif my < h - machine_rows and not getattr(self, "footer_quota_collapsed", False):
                 self.footer_quota_mode = (int(getattr(self, "footer_quota_mode", 0)) + 1) % 3
             self._dirty = True
             return
