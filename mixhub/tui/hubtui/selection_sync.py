@@ -67,7 +67,10 @@ class SelectionSyncMixin:
 
     def _active_selection_path(self) -> str:
         root = getattr(self.hub, "root", _paths.ROOT)
-        return _paths._effective_active_sel_path(root) if os.path.abspath(root) != os.path.abspath(_paths.ROOT) else _paths._effective_active_sel_path()
+        own = _paths._effective_active_sel_path(root) if os.path.abspath(root) != os.path.abspath(_paths.ROOT) else _paths._effective_active_sel_path()
+        if getattr(self, "reader_only", False) and not getattr(self, "header_only", False):
+            return _paths.newest_view_selection(own)  # one reader window serves every view (`hub`, `hub-2`, ...)
+        return own
 
     def _write_active_selection(self, session: dict | None, **kwargs) -> None:
         _selection.write_active_selection(session, path=self._active_selection_path(),

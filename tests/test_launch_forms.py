@@ -278,6 +278,26 @@ class ProcessRecognitionTests(unittest.TestCase):
 
         self.assertEqual(gw.respawned, [module_shell(TUI_MODULE, "--header", "claude", SID)] * 2)
 
+    def test_reload_restarts_the_sidebar_of_every_open_view(self) -> None:
+        """A second `mixhub` terminal runs its own sidebar in `hub-2`; reload must update it too, not only `hub`."""
+        from mixhub.cli.daemon import reload_workspace_panes
+
+        class Gateway:
+            respawned = []
+
+            def list_panes(self, sess, fmt, server, all_sessions=False, **kw):
+                if server != "outer":
+                    return []
+                panes = [f"%1|exec env PYTHONPATH=/r {PY} -P -m mixhub.tui --sidebar"]
+                if all_sessions:
+                    panes.append(f"%9|exec env PYTHONPATH=/r HUB_OUTER_SESSION=hub-2 HUB_POOL_SESSION=pool-view-2 {PY} -P -m mixhub.tui --sidebar")
+                return panes
+
+            def run(self, args, server, **kw):
+                self.respawned.append(args[-1])
+
+        self.assertEqual(reload_workspace_panes(Gateway()), ["outer:%1", "outer:%9"])
+
     def test_reload_keeps_the_sidebar_session_env(self) -> None:
         from mixhub.cli.daemon import reload_workspace_panes
         from mixhub.core.launch import TUI_MODULE, module_shell

@@ -183,10 +183,13 @@ class TmuxGateway:
             return False
 
     def list_panes(self, target: str, fmt: str = "#{pane_id}|#{pane_left}", *, server: str,
-                   all_windows: bool = False) -> list[str]:
+                   all_windows: bool = False, all_sessions: bool = False) -> list[str]:
+        """Panes of `target`'s current window; `all_windows`: every window of that session; `all_sessions`: every pane
+        on the server (tmux ignores `target` then)."""
+        scope = ["-a"] if all_sessions else (["-s"] if all_windows else [])
         try:
             res = self.run(
-                ["list-panes", *(["-s"] if all_windows else []), "-t", target, "-F", fmt],
+                ["list-panes", *scope, "-t", target, "-F", fmt],
                 server=server,
                 capture_output=True,
                 text=True,

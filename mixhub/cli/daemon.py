@@ -112,11 +112,13 @@ def current_tui_pane_command(old_cmd: str) -> str | None:
 def reload_workspace_panes(gateway: TmuxGateway = DEFAULT_TMUX_GATEWAY) -> list[str]:
     """
     Respawn the `--sidebar`, `--reader` and `--header` panes (found by `pane_start_command`, never by hardcoded
-    `%2` / `%15`) with the current launch command, so they run the code installed now.
+    `%2` / `%15`) with the current launch command, so they run the code installed now. On the outer server that is
+    every view: `hub` and the `hub-2`, ... a second `mixhub` terminal opens.
     """
     respawned: list[str] = []
     for srv, sess in (("outer", "hub"), ("pool", "pool")):
-        lines = gateway.list_panes(sess, fmt="#{pane_id}|#{pane_start_command}", server=srv, all_windows=True)
+        lines = gateway.list_panes(sess, fmt="#{pane_id}|#{pane_start_command}", server=srv, all_windows=True,
+                                   all_sessions=srv == "outer")
         for ln in lines:
             parts = ln.split("|", 1)
             if len(parts) != 2:

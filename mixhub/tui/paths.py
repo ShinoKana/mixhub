@@ -57,4 +57,24 @@ def _effective_active_sel_path(root: str | None = None) -> str:
     return base
 
 
+def newest_view_selection(base: str) -> str:
+    """The selection file written last by any workspace view: `active_selection.json` (`hub`) or
+    `active_selection_<outer>.json` (`hub-2`, opened by a second `mixhub` terminal). All views share one reader window,
+    so the reader follows whichever view clicked last."""
+    best, best_m = base, -1.0
+    folder = os.path.dirname(base)
+    try:
+        names = [n for n in os.listdir(folder) if n.startswith("active_selection_") and n.endswith(".json")]
+    except OSError:
+        names = []
+    for path in [base] + [os.path.join(folder, n) for n in names]:
+        try:
+            m = os.stat(path).st_mtime
+        except OSError:
+            continue
+        if m > best_m:
+            best, best_m = path, m
+    return best
+
+
 UNSENT_DRAFTS_PATH = os.path.join(ROOT, "data", "unsent_drafts.json")

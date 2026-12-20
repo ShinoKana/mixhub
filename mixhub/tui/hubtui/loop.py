@@ -370,6 +370,8 @@ class EventLoopMixin:
                     watch_paths = [sel_file, self.attention_path]
                 else:
                     watch_paths = [os.path.dirname(sel_file), self.attention_path]
+                if self.reader_only and os.path.dirname(sel_file) not in watch_paths:
+                    watch_paths.append(os.path.dirname(sel_file))  # another view's selection file is written there
             for wp in watch_paths:
                 if wp and os.path.exists(wp):
                     try:
