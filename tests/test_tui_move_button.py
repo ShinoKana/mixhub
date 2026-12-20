@@ -98,6 +98,53 @@ class MoveButtonTest(TP.PeersTuiTest):
         self.click(app, "Move to Remote")
         self.assertEqual(len(self.windows(app)), 1)
 
+    # --- a running session: its header row carries the move -------------------------------------------------
+    # Clicking a running session goes straight to its window, so the preview pill above is never seen for it.
+    def header_app(self, peers=True, **kw):
+        app = self.make(peers=peers)
+        if not peers:
+            app._peers_cfg = []
+        row = {**self.local_row(), **kw}
+        app.sessions.insert(0, row)
+        app.selected_idx = 0
+        app.sidebar_only = False
+        app.reader_only = True
+        app.header_only = True
+        app.header_target = (row["tool"], row["id"])
+        app.stdscr.getmaxyx.return_value = (2, 90)
+        return app
+
+    def header_items(self, app):
+        hdr = app._compute_preview_bar_state(2, 90, 0, False)["hdr"]
+        return [(lbl.strip(), act) for _, lbl, act in hdr["relay_items"]]
+
+    def test_running_session_header_offers_move(self):
+        app = self.header_app()
+        self.assertEqual(self.header_items(app), [("Move to Remote", "move_to:Remote")])
+        x0, x1, act = app._relay_hits[1][0]
+        self.assertEqual(act, "move_to:Remote")
+        self.assertLessEqual(x1, 90 - 1)
+
+    def test_header_move_click_opens_m_window(self):
+        app = self.header_app()
+        app._compute_preview_bar_state(2, 90, 0, False)
+        x0, _, _ = app._relay_hits[1][0]
+        with patch("mixhub.tui.hubtui.peers_view.shutil.which", return_value="/bin/mixhub"):
+            app._handle_mouse((0, x0 + 1, 1, False))
+        n = self.windows(app)
+        self.assertEqual(len(n), 1)
+        self.assertEqual(n[0][4], f"m-{LOCAL_ID[:12]}")
+        self.assertEqual(n[0][5], P.window_command(["/bin/mixhub", "move", LOCAL_ID, "--to", "Remote", "--ask"], "Remote"))
+
+    def test_header_has_no_move_without_peers_or_for_other_agents(self):
+        self.assertEqual(self.header_items(self.header_app(peers=False)), [])
+        self.assertEqual(self.header_items(self.header_app(tool="codex")), [])
+
+    def test_header_drawn_with_move_label(self):
+        app = self.header_app()
+        texts = self.drawn_texts(app)
+        self.assertTrue(any("Move to Remote" in t for t in texts))
+
     # --- moved marker ----------------------------------------------------------------------------------------
     def test_moved_marker_changes_meta_pills_and_row(self):
         app = self.make()

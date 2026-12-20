@@ -409,6 +409,13 @@ class PeerViewMixin:
             return []
         return [(f"Move to {p['name']}", f"move_to:{p['name']}", True) for p in cfg]
 
+    def header_move_specs(self, s: dict | None) -> list:
+        """`[(label, action_key)]` for the `--header` row of a session running here: clicking a running session goes
+        straight to its window, so the preview's `Move to <Peer>` pill is never seen for it. Empty with no peers."""
+        if not s or s.get("_peer") or self.moved_peer_of(s):
+            return []
+        return [(lbl, act) for lbl, act, en in self.move_pill_specs(s, "B") if en and act.startswith("move_to:")]
+
     def start_move(self, sid: str, peer_name: str, direction: str) -> bool:
         """direction `to`|`from`: a pool window `m-<id12>` running `mixhub move ID --to|--from PEER --ask` here."""
         peer = next((p for p in self._peer_cfg() if p["name"] == peer_name), None)

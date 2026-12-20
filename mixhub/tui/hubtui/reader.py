@@ -286,6 +286,19 @@ class ReaderMixin:
             self._header_home_btn_x = (-10, -10)
             self._header_relay_x = (-10, -10)
             hdr_info = {"title_x": title_x, "relay_items": [], "relay_hits": []}
+            if header_only:
+                # Right end of Row 1: `Move to <Peer>` for a session running here (only with peers configured)
+                x_end = w - 2
+                for lbl, act in reversed(getattr(self, "header_move_specs", lambda _s: [])(s)):
+                    txt = f" {lbl} "
+                    x0 = x_end - disp_width(txt)
+                    if x0 < title_x + 12:  # keep some of the title visible on a narrow pane
+                        break
+                    hdr_info["relay_items"].insert(0, (x0, txt, act))
+                    hdr_info["relay_hits"].insert(0, (x0, x0 + disp_width(txt), act))
+                    x_end = x0 - 1
+                if hdr_info["relay_hits"]:
+                    self._relay_hits[1] = list(hdr_info["relay_hits"])
 
         bar_info: dict = {}
         if not sidebar_only and not header_only and h >= 6 and not self.active_ephemeral_toast():

@@ -106,7 +106,7 @@ class RelayMixin:
             return dim
         if r_act == "label":
             return curses.color_pair(P_HOVER_DIM if on_header_band else P_DIM)
-        if r_act == "relay_back":
+        if r_act == "relay_back" or r_act.startswith("move_to:"):
             return bright if r_hov else dim
         band_pair, rest_pair = self._RELAY_BRAND_PAIRS.get(r_act, (P_HOVER, P_WHITE))
         attr = curses.color_pair(band_pair if on_header_band else rest_pair) | curses.A_BOLD

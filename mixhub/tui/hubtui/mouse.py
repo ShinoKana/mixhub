@@ -196,6 +196,11 @@ class MouseMixin:
             self._compute_preview_bar_state(h, w, left_w, sidebar_only)
         for rx0, rx1, r_act in getattr(self, "_relay_hits", {}).get(my, ()):
             if rx0 <= mx < rx1:
+                if r_act.startswith("move_to:"):  # `--header` Row 1 of a running session
+                    cur = self.current_session()
+                    if cur:
+                        self.run_move_action(cur, r_act)
+                    return
                 self._handle_relay_action(r_act)
                 return
 
