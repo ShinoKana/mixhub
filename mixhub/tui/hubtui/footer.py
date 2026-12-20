@@ -63,6 +63,9 @@ def machine_cells(name: str, st: dict, limit: int) -> list:
     return cells
 
 
+FOOTER_GAPS_MIN_H = 20  # below this the footer drops its blank rows so the session list keeps its room
+
+
 def _age_short(seconds: float) -> str:
     s = max(0, int(seconds))
     return f"{s}s" if s < 90 else f"{round(s / 60)}m" if s < 5400 else f"{round(s / 3600)}h"
@@ -138,6 +141,16 @@ class FooterMixin:
         except curses.error:
             pass
 
+    def _footer_height(self, h: int) -> int:
+        """Rows under the session list in the full-height sidebar, top to bottom: a blank row, the quota rows, a blank
+        row, the machine rows. The quota count is the last one drawn, so collapsing the quota never moves the list."""
+        machines = 2 if self._peer_cfg() else 1
+        quota = getattr(self, "_footer_quota_n", None)  # counted at the top of each frame (`draw`)
+        if quota is None:
+            quota = self._footer_quota_n = len(self._footer_quota_active())
+        gaps = (2 if quota else 1) if h >= FOOTER_GAPS_MIN_H else 0
+        return machines + quota + gaps
+
     def _legacy_stats(self, now_mono: float):
         """Single-machine `cpu` / `mem` figures: `(cpu_text, mem_text, cpu_label_attr, cpu_attr, mem_label_attr, mem_attr)`."""
         m = self._get_cached_system_metrics(now_mono)
@@ -147,16 +160,8 @@ class FooterMixin:
         return (f"{cpu}%" if cpu is not None else "--%", f"{pct}%" if pct is not None else "--", lbl,
                 self._cpu_attr(cpu), lbl, self._mem_attr(m.get("sysMemoryPressureLevel")))
 
-    def _draw_footer_quota(self, h: int, left_w: int) -> None:
-        """
-        Render bottom sidebar quota as a clean number table displaying Used % (`0..100%`, matching
-        `claude.ai/settings/usage`, `gemini.google.com/usage`, and bottom `cpu`/`mem`) with 4-tier
-        Morandi colored percentages (`P_STAT_T1..T4`: lower used % = sage green, higher used % = coral red)
-        and brand-colored `claude` / `codex` / `gemini` labels:
-          `  claude    ·          94% 10/28`
-          `  codex    67% 04:21   21% 10/31`
-          `  gemini   26% 02:29   38% 10/25`
-        """
+    def _footer_quota_active(self) -> list:
+        """The agents that get a quota row: `(key, label, glyph, pair, x, item, known)` for each one whose quota is known."""
         q_home = getattr(self.hub, "home", None)
         q_env_sl = os.environ.get("MIXHUB_STATUSLINE_JSON", "")
         q_cache_ts = float(_QUOTA_SUMMARY_CACHE.get("ts") or 0.0)
@@ -183,12 +188,25 @@ class FooterMixin:
             known = [p for p in (r5, rwk) if p is not None]
             if known:
                 active.append((key, label, glyph, pair, x, it, known))
+        return active
+
+    def _draw_footer_quota(self, h: int, left_w: int) -> None:
+        """
+        Render bottom sidebar quota as a clean number table displaying Used % (`0..100%`, matching
+        `claude.ai/settings/usage`, `gemini.google.com/usage`, and bottom `cpu`/`mem`) with 4-tier
+        Morandi colored percentages (`P_STAT_T1..T4`: lower used % = sage green, higher used % = coral red)
+        and brand-colored `claude` / `codex` / `gemini` labels:
+          `  claude    ·          94% 10/28`
+          `  codex    67% 04:21   21% 10/31`
+          `  gemini   26% 02:29   38% 10/25`
+        """
+        active = self._footer_quota_active()
         if not active:
             return
         # with a peer configured the machine rows take the line above `Local`; the quota moves up into the reserved space
         shift = 1 if self._peer_cfg() else 0
         if h >= 16:
-            start_y = h - 1 - len(active) - shift
+            start_y = h - 1 - shift - (1 if h >= FOOTER_GAPS_MIN_H else 0) - len(active)
             for idx, (_, label, _, pair, _, it, _) in enumerate(active):
                 ry = start_y + idx
                 r5, rwk = it.get("rem_5h"), it.get("rem_wk")

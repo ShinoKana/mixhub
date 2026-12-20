@@ -146,7 +146,7 @@ class SidebarListMixin(PeerViewMixin):
         list_top = 3 if h >= 12 else 2
         is_legacy_single_mock = bool(self.sessions and self.sessions[0].get("id") == "row")
         if self.sidebar_only and h >= 12 and not is_legacy_single_mock:
-            list_bottom = (h - 5) if h >= 16 else (h - 3)
+            list_bottom = (h - self._footer_height(h)) if h >= 16 else (h - 3)
         else:
             list_bottom = h - 2 if h >= 12 else max(3, h - 2)
         return list_top, list_bottom, max(1, list_bottom - list_top)

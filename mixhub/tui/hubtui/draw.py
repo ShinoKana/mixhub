@@ -310,6 +310,8 @@ class DrawMixin:
                     except curses.error:
                         pass
 
+        if self.sidebar_only and h >= 16:
+            self._footer_quota_n = len(self._footer_quota_active())  # the list leaves room for exactly these rows
         list_top, list_bottom, list_h = self._list_bounds(h)
 
         # 2. Left Sidebar: Collapsible Sections (`Pinned` / `Active` / `Recent` or `Workspace`) + 3-col pill + Hover `⋯ ☆`/`★`

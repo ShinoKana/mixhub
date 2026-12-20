@@ -236,6 +236,37 @@ class PeersTuiTest(unittest.TestCase):
                 for x, (text, _) in r.items():
                     self.assertLessEqual(x + tui.disp_width(text), 32)
 
+    def test_footer_blocks_are_set_apart_by_a_blank_row(self):
+        """Sessions, quota and machines each stand apart: one blank row above the quota, one above the machine rows."""
+        from mixhub.tui.hubtui import footer as F
+        quota = [{"key": k, "rem_5h": 70, "rem_wk": 60, "reset_5h": "20:40", "reset_wk": "12/23"} for k in ("cc", "cx", "agy")]
+        many = [raw(f"{i:02d}" + "a" * 34, title=f"work {i}") for i in range(40)]  # live peer rows fill the list
+        for peers, machines in ((True, 2), (False, 1)):
+            app = self.make(peers=peers, sessions=many)
+            agents = [r for r in F._FOOTER_AGENTS if r[0] in ("cc", "cx", "agy")]
+            with patch.object(F._quota, "get_cli_quota_metrics", return_value=quota), \
+                    patch.object(type(app), "_footer_agents", lambda _self: agents):
+                self.footer_rows(app)  # learns how many quota rows there are
+                rows = self.footer_rows(app)
+            texts = {y: self.line({x: v for x, v in r.items() if x < 31}).strip() for y, r in rows.items()}
+            q_ys = sorted(y for y, t in texts.items() if t.split()[:1] in (["claude"], ["codex"], ["gemini"]))
+            self.assertEqual(q_ys, [30 - machines - 1 - 3 + i for i in range(3)])
+            self.assertEqual(texts.get(q_ys[0] - 1, ""), "", "blank row between the sessions and the quota")
+            self.assertEqual(texts.get(q_ys[-1] + 1, ""), "", "blank row between the quota and the machine rows")
+            self.assertEqual(q_ys[-1] + 2, 30 - machines)
+            _, bottom, _ = app._list_bounds(30)
+            self.assertEqual(bottom, q_ys[0] - 1)
+            if peers:
+                self.assertTrue(texts.get(bottom - 1), "the list still runs down to the blank row")
+
+    def test_tight_heights_drop_the_blank_rows_first(self):
+        app = self.make()
+        app._footer_quota_n = 3
+        self.assertEqual(app._list_bounds(16)[1], 16 - 5)
+        self.assertEqual(app._list_bounds(30)[1], 30 - 7)
+        app._footer_quota_n = 0
+        self.assertEqual(app._list_bounds(30)[1], 30 - 3)
+
     def test_clicking_a_machine_row_collapses_quota_and_machines_stay(self):
         app = self.make()
         self.footer_rows(app)

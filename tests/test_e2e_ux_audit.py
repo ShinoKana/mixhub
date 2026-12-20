@@ -846,25 +846,25 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 self.assertEqual(row3_calls.get(5), "Active")
                 self.assertEqual(row3_calls.get(12), "1")
                 self.assertNotIn(27, row3_calls)
-                # 2 active agents (`claude` on Row 27, `gemini` on Row 28; `codex` has no data so auto-hidden!)
+                # 2 active agents (`claude` on Row 26, `gemini` on Row 27, a blank Row 28 above the cpu row; `codex` has no data so auto-hidden!)
                 row25_calls = {c.args[1]: c.args[2] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 25}
+                row26_calls = {c.args[1]: c.args[2] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 26}
+                row26_attrs = {c.args[1]: c.args[3] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 26 and len(c.args) >= 4}
                 row27_calls = {c.args[1]: c.args[2] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 27}
                 row27_attrs = {c.args[1]: c.args[3] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 27 and len(c.args) >= 4}
-                row28_calls = {c.args[1]: c.args[2] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 28}
-                row28_attrs = {c.args[1]: c.args[3] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 28 and len(c.args) >= 4}
                 row29_calls = {c.args[1]: c.args[2] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 29}
                 self.assertEqual(row25_calls, {})
-                self.assertEqual(row27_calls.get(2), "claude")
-                self.assertEqual(row27_attrs.get(2), color(tui.P_AGENT_CLAUDE))
-                self.assertEqual(row27_calls.get(9), "  6%")
-                self.assertEqual(row27_calls.get(14), exp_t5)
-                self.assertEqual(row27_calls.get(20), " 32%")
-                self.assertEqual(row27_calls.get(25), exp_tw)
-                self.assertEqual(row28_calls.get(2), "gemini")
-                self.assertEqual(row28_attrs.get(2), color(tui.P_AGENT_AGY))
-                self.assertEqual(row28_calls.get(9), " 18%")
-                self.assertEqual(row28_calls.get(20), " 34%")
-                self.assertNotIn("✦", row28_calls.values())
+                self.assertEqual(row26_calls.get(2), "claude")
+                self.assertEqual(row26_attrs.get(2), color(tui.P_AGENT_CLAUDE))
+                self.assertEqual(row26_calls.get(9), "  6%")
+                self.assertEqual(row26_calls.get(14), exp_t5)
+                self.assertEqual(row26_calls.get(20), " 32%")
+                self.assertEqual(row26_calls.get(25), exp_tw)
+                self.assertEqual(row27_calls.get(2), "gemini")
+                self.assertEqual(row27_attrs.get(2), color(tui.P_AGENT_AGY))
+                self.assertEqual(row27_calls.get(9), " 18%")
+                self.assertEqual(row27_calls.get(20), " 34%")
+                self.assertNotIn("✦", row27_calls.values())
                 self.assertEqual(row29_calls.get(4), "cpu ")
                 self.assertIn(8, row29_calls)
 
@@ -927,14 +927,14 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                     self.assertNotIn("p:置顶", t)
                     self.assertNotIn("q:退出", t)
 
-                # Verify clicking `▾` on Row 29 collapses quota while keeping `_list_bounds` fixed at (3, 25, 22)
-                self.assertEqual(sb_app._list_bounds(30), (3, 25, 22))
+                # Verify clicking `▾` on Row 29 collapses quota while keeping `_list_bounds` where it was
+                bounds = sb_app._list_bounds(30)
                 sb_app._handle_mouse(parsed_event=(0, 2, 29, False))
                 self.assertTrue(sb_app.footer_quota_collapsed)
-                self.assertEqual(sb_app._list_bounds(30), (3, 25, 22))
+                self.assertEqual(sb_app._list_bounds(30), bounds)
                 sb_app._handle_mouse(parsed_event=(0, 2, 29, False))
                 self.assertFalse(sb_app.footer_quota_collapsed)
-                self.assertEqual(sb_app._list_bounds(30), (3, 25, 22))
+                self.assertEqual(sb_app._list_bounds(30), bounds)
 
             # Verify Active Working Set (`active_working_set.json`) keeps previously-live session in Active (`◇`)
             # even after external process / subagent stops, until explicitly closed via `close` action (`✕`)
@@ -1473,14 +1473,14 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
             ):
                 sb_app.stdscr.addstr.reset_mock()
                 sb_app._draw_footer_quota(30, 32)
-                row28_calls = {c.args[1]: c.args[2] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 28}
-                row28_attrs = {c.args[1]: c.args[3] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 28}
-                self.assertEqual(row28_calls.get(2), "gemini")
-                self.assertEqual(row28_calls.get(9), "  · ")
-                self.assertEqual(row28_attrs.get(9), color(tui.P_DIM))
-                self.assertNotIn(14, row28_calls, "5h reset time '14:59' must not be drawn when used is 0% (rem_5h=100)")
-                self.assertEqual(row28_calls.get(20), " 38%")
-                self.assertEqual(row28_calls.get(25), "10/25")
+                row27_calls = {c.args[1]: c.args[2] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 27}
+                row27_attrs = {c.args[1]: c.args[3] for c in sb_app.stdscr.addstr.call_args_list if c.args[0] == 27}
+                self.assertEqual(row27_calls.get(2), "gemini")
+                self.assertEqual(row27_calls.get(9), "  · ")
+                self.assertEqual(row27_attrs.get(9), color(tui.P_DIM))
+                self.assertNotIn(14, row27_calls, "5h reset time '14:59' must not be drawn when used is 0% (rem_5h=100)")
+                self.assertEqual(row27_calls.get(20), " 38%")
+                self.assertEqual(row27_calls.get(25), "10/25")
 
             # Verify `reader_only` and `header_only` never call `caf.sync`
             with patch.object(tui.CaffeinateController, "sync") as mock_caf_sync:
