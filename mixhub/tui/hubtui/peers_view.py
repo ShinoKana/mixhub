@@ -64,7 +64,10 @@ def _peer_session(peer: dict, raw: dict, cached: dict) -> dict:
     rid = str(raw.get("id") or "")
     cwd = str(raw.get("cwd") or "")
     home = os.path.expanduser("~")
+    # what unread and the completion bell read; an older peer sends none, and nothing is made up for it
+    attn = {k: raw[k] for k in ("attentionAt", "lastUserAt", "hasAssistantReply", "tailStatus") if raw.get(k) is not None}
     return {
+        **attn,
         "tool": tool,
         "id": f"{PEER_ID_PREFIX}{peer['name']}:{tool}:{rid}",
         "title": str(raw.get("title") or rid[:12]),

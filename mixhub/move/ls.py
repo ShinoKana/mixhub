@@ -1,6 +1,7 @@
 """`mixhub ls [--json] [--live]`: this machine's sessions, small and stable enough for the other machine to read over ssh.
 
-Only listing metadata leaves the machine (tool, id, title, cwd, state, times). Prompts and transcript text never do.
+Only listing metadata leaves the machine (tool, id, title, cwd, state, times; the times and states unread and the
+completion bell need). Prompts and transcript text never do.
 """
 from __future__ import annotations
 
@@ -8,7 +9,8 @@ import json
 import sys
 
 FORMAT = 1
-FIELDS = ("tool", "id", "title", "cwd", "isLive", "agentState", "updatedAt", "pinned", "inWorkingSet", "activeSubagents")
+FIELDS = ("tool", "id", "title", "cwd", "isLive", "agentState", "updatedAt", "pinned", "inWorkingSet", "activeSubagents",
+          "attentionAt", "lastUserAt", "hasAssistantReply", "tailStatus")
 
 
 def _hub():

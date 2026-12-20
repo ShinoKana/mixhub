@@ -127,6 +127,36 @@ class PeersTuiTest(unittest.TestCase):
         local = [r for r in app._local_display_rows() if r["kind"] == "session"]
         self.assertTrue(all(not r["session"].get("_peer") for r in local))
 
+    def test_peer_session_that_finishes_rings_and_stays_unread_until_opened(self):
+        app = self.make(sessions=[raw()])
+        peer_id = f"peer:Remote:claude:{RID}"
+        app.selected_idx = -1
+        now = time.time() + 5  # the turn ends a few seconds after the sidebar started
+        P.write_cache("Remote", {"ok": True, "host": "Remote", "fetchedAt": now, "sessions": [raw(
+            agentState="wait_input", updatedAt=now, attentionAt=now, lastUserAt=now - 40,
+            hasAssistantReply=True, tailStatus="wait_input")]}, cache_dir=self.cache)
+        bells = []
+        with patch.object(app, "_emit_completion_bell", side_effect=lambda n: bells.append(n) or n):
+            app.refresh_data(force=True)
+            app.refresh_data(force=True)
+        self.assertEqual(bells, [1])  # one bell for the finished turn, not one per refresh
+        row = next(s for s in app.sessions if s.get("id") == peer_id)
+        app.selected_idx = -1  # looking at something else (the row being read right now is never unread)
+        self.assertTrue(app.is_session_unread(row))
+        app._mark_session_seen(row)
+        self.assertFalse(app.is_session_unread(row))
+
+    def test_peer_row_keeps_the_fields_unread_needs_and_none_when_the_peer_is_older(self):
+        app = self.make(sessions=[raw(attentionAt=5.0, lastUserAt=4.0, hasAssistantReply=False, tailStatus="ball_in_model"),
+                                  raw("old-peer")])
+        rows = {s["_peer"]["id"]: s for s in app.sessions if s.get("_peer")}
+        self.assertEqual((rows[RID]["attentionAt"], rows[RID]["lastUserAt"]), (5.0, 4.0))
+        self.assertIs(rows[RID]["hasAssistantReply"], False)
+        self.assertEqual(rows[RID]["tailStatus"], "ball_in_model")
+        # an older peer sends none of them: nothing is invented (False would hide unread, a 0 time would too)
+        self.assertNotIn("hasAssistantReply", rows["old-peer"])
+        self.assertNotIn("attentionAt", rows["old-peer"])
+
     def test_click_selects_peer_row_and_writes_peer_selection(self):
         app = self.make(sessions=[raw(isLive=False, agentState="done_idle", inMixHubWindow=False)])
         list_top, _, _ = app._list_bounds(30)

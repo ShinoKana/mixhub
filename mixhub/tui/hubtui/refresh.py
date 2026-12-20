@@ -225,8 +225,6 @@ class RefreshMixin:
             notified_bells = {}
             self._notified_bell_turns = notified_bells
         for item in (self.sessions if self._owns_seen_attn else ()):
-            if item.get("_peer"):
-                continue
             skey = self._session_key(item)
             cur_st = item.get("agentState") or ("working" if item.get("isLive") else "dormant")
             cur_ts = float(item.get("updatedAt") or 0.0)

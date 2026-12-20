@@ -41,3 +41,16 @@ def test_ls_live_filter(capsys):
         ls_mod.main(["--json", "--live"])
     out = json.loads(capsys.readouterr().out)
     assert [s["tool"] for s in out["sessions"]] == ["claude"]
+
+
+def test_ls_json_carries_what_the_other_machine_needs_for_unread_and_bells(capsys):
+    hub = mock.MagicMock()
+    hub.listing.return_value = {"sessions": [
+        {"tool": "claude", "id": "c" * 36, "title": "t", "cwd": "/w", "isLive": True, "agentState": "wait_input",
+         "updatedAt": 9.0, "attentionAt": 8.0, "lastUserAt": 7.0, "hasAssistantReply": True, "tailStatus": "wait_input",
+         "processes": [], "lastPrompt": "secret prompt text"}], "host": "M"}
+    with mock.patch.object(ls_mod, "_hub", return_value=hub):
+        ls_mod.main(["--json"])
+    s = json.loads(capsys.readouterr().out)["sessions"][0]
+    assert (s["attentionAt"], s["lastUserAt"], s["hasAssistantReply"], s["tailStatus"]) == (8.0, 7.0, True, "wait_input")
+    assert "secret" not in json.dumps(s)  # times and states only, still no text
