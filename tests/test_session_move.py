@@ -661,6 +661,27 @@ def test_destination_repo_that_runs_mixhub_is_refused_before_anything_is_stopped
         assert M.moved_to(SID, state=boxes[0].state) is None
 
 
+def test_destination_repo_that_runs_mixhub_is_left_alone_when_both_sides_already_match(tmp_path):
+    clean = {"unpushed_commits": 0, "staged": [], "unstaged": [], "untracked": [], "origin_url": "u",
+             "branch": "main", "head": "h", "warnings": [], "not_carried": [], "midop": None}
+    cases = [([], None, {}), (["/x/self"], "/x/self", {}),  # identical on both sides: moves, carries nothing into it
+             ([], None, {"head": "h2"}), ([], None, {"untracked": [{"path": "n", "size": 1}]}),
+             ([], None, {"branch": "other"})]  # anything differs: refused as before
+    for i, (carry, where, change) in enumerate(cases):
+        boxes = (Box(tmp_path, "a%d" % i), Box(tmp_path, "b%d" % i))
+        ma, mb = machines(boxes)
+        ma.git_map = {"/x/self": "/x/self"}
+        where = where or boxes[0].cwd
+        mb.runs_mixhub = {where}
+        ma.carry_plan, mb.carry_plan = dict(clean), dict(clean, **change)
+        res = run_move(ma, mb, carry=carry)
+        if not change:
+            assert res["ok"], res
+            assert where not in [c[2] for c in ma.calls if c[:2] == ["carry", "pack"]]
+        else:
+            assert not res["ok"] and "runs from" in res["error"] and "sleep" not in ma.log, change
+
+
 def test_main_move_passes_every_carry_flag(ask_env):
     ma, mb, calls, run = ask_env
     ma.git_map = {"/x/o": "/x/o", "/x/p": "/x/p"}

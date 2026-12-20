@@ -679,6 +679,15 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         res = m["run"](args, **kw)
         return res, _json_of(res)
 
+    def same_on_both(root, splan) -> bool:
+        """The repo MixHub runs from on D is never carried into; it may be left alone when it already matches."""
+        res, dplan = call(dst, ["carry", "plan", root, "--json"])
+        if res.rc != 0 or not isinstance(dplan, dict) or not (splan or {}).get("head"):
+            return False
+        clean = lambda p: not (p.get("staged") or p.get("unstaged") or p.get("untracked") or p.get("midop"))
+        return (splan["head"], splan.get("branch")) == (dplan.get("head"), dplan.get("branch")) \
+            and clean(splan) and clean(dplan)
+
     # a. pre-flight -----------------------------------------------------------
     res, inf = call(src, ["session", "info", sid, "--json"])
     if res.rc != 0 or not isinstance(inf, dict) or not inf.get("ok"):
@@ -772,6 +781,8 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         if res.rc != 0 or not isinstance(xd, dict):
             return fail("preflight", "cannot reach %s: %s" % (D, _why(res, xd)), "nothing changed")
         if xd.get("runsMixhub"):
+            if same_on_both(root, xplan):
+                continue  # the same commit, unchanged on both sides: nothing to carry
             return fail("preflight", "%s is the repo MixHub itself runs from on %s; carrying into it would replace the "
                         "running code" % (root, D), "nothing changed")
         has = bool(xd.get("isDir"))
@@ -795,14 +806,17 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         res, dr = call(dst, ["session", "probe", repo, "--json"])
         if res.rc != 0 or not isinstance(dr, dict):
             return fail("preflight", "cannot reach %s: %s" % (D, _why(res, dr)), "nothing changed")
+    same = False
     if git and dr.get("runsMixhub"):
-        return fail("preflight", "%s is the repo MixHub itself runs from on %s; carrying into it would replace the "
-                    "running code" % (repo, D), "nothing changed")
+        if not same_on_both(repo, cplan):
+            return fail("preflight", "%s is the repo MixHub itself runs from on %s; carrying into it would replace the "
+                        "running code" % (repo, D), "nothing changed")
+        same = True  # the same commit, unchanged on both sides: nothing to carry
     d_has_repo = bool(dr.get("isDir"))
     if not d_has_dir and not (git and (cplan.get("origin_url") or cplan.get("head"))):
         return fail("preflight", "the folder %s does not exist on %s and is not a git repo that can be cloned there" % (cwd, D),
                     "nothing changed")
-    do_carry = git and not skip_copy
+    do_carry = git and not skip_copy and not same
     pre = {"step": "preflight", "ok": True, "tool": "claude", "cwd": cwd, "title": inf.get("title"), "repo": repo, "willStop": bool(inf.get("live")),
            "carry": do_carry, "cloneOnDestination": git and not d_has_repo, "alreadyLiveOnDestination": d_live,
            "opensOn": D, "warnings": (cplan or {}).get("warnings", []) + ["not carried: " + n for n in (cplan or {}).get("not_carried", [])]}
