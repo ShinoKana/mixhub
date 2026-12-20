@@ -31,6 +31,7 @@ What it does:
 - Marks each one as working, waiting for approval, done or unread. Status comes from the agents' session files; reading the screen is only a fallback.
 - Runs the unmodified CLI in the right pane. Switching sessions switches a tmux window, so nothing is interrupted.
 - Shows 5-hour and weekly quota for each agent at the bottom of the sidebar.
+- With a second machine, lists its sessions in the same sidebar and shows both machines' CPU and memory.
 - Rings the terminal when a session finishes or starts waiting while you're elsewhere.
 
 What it doesn't do: it doesn't create worktrees, commit or push, doesn't patch the agents, and doesn't send anything off your machine unless you set up a notification channel or a second machine (otherwise the only network call is a daily update check, which you can turn off). It uses its own private tmux servers, so your own tmux config and sessions are left alone.
@@ -49,7 +50,7 @@ What it doesn't do: it doesn't create worktrees, commit or push, doesn't patch t
 
 – means the project's docs don't say.
 
-MixHub's difference is the combination: sessions from several vendors, including ones started in other terminals, with each vendor's quota in one place. If you only use Claude Code, Agent View is built in. If you want a git worktree per task, claude-squad and ccmanager make one for you (agent-deck optionally); MixHub never commits or pushes.
+MixHub's difference is the combination: sessions from several vendors, including ones started in other terminals, with each vendor's quota in one place. If you only use Claude Code, Agent View is built in, and Remote Control already lists sessions on your other computers from claude.ai. If you want a git worktree per task, claude-squad and ccmanager make one for you (agent-deck optionally); MixHub never commits or pushes.
 
 ## Install
 
@@ -108,7 +109,7 @@ mixhub update --check  # only say whether a newer version exists
 
 **Home.** With nothing selected, the right pane holds a plain login shell under the preview, for quick commands without leaving the workspace. Clear it the usual way (`clear` or Ctrl+L). An agent started there (`claude`, `codex`, `opencode`, `agy`) moves to its own window in `Active`, the same as `✎ New session`, and Home gets a fresh shell; one-shot runs like `claude -p` stay in the shell.
 
-**Footer.** Used `5h` and weekly quota with reset times for each agent that has at least one session on this machine, plus CPU and memory. Codex quota comes from its own session files. For exact Claude Code and Gemini (AGY) numbers, point their status line at MixHub, which records the quota each agent reports and prints a short status line back:
+**Footer.** Used `5h` and weekly quota with reset times for each agent that has at least one session on this machine, plus the machine's CPU use and memory used (`13.8/16G`). `!` and `!!` mean macOS reports memory pressure; the colour follows pressure, not how full memory looks, since macOS keeps memory full on purpose. With a second machine there is one row per machine. The selected or hovered running session shows its own memory. Codex quota comes from its own session files. For exact Claude Code and Gemini (AGY) numbers, point their status line at MixHub, which records the quota each agent reports and prints a short status line back:
 
 ```jsonc
 // ~/.claude/settings.json
@@ -150,7 +151,9 @@ The new session is titled `↳ <source title>`.
 
 ## Using a second machine
 
-If you have another machine (an always-on desktop, a server), MixHub can list its sessions in the sidebar, start new ones there, and move a Claude session from one machine to the other. It only uses ssh; nothing new listens on the network.
+If you have another machine (an always-on desktop, a server), MixHub can list its sessions in the sidebar (they ring and show unread like local ones), open them, start new ones there, and move a Claude session from one machine to the other. The footer shows both machines' CPU and memory. It only uses ssh, polling the other machine every 10 seconds; nothing new listens on the network.
+
+Where a session should run: on the machine that has what it depends on, such as browser logins, mail tokens, USB devices or files that live only there. The other machine suits long or heavy work that needs none of those.
 
 You need:
 
@@ -167,11 +170,13 @@ Then add it to `Preferences` on the machine you sit at:
 }
 ```
 
-`name` is what the sidebar shows, `ssh` is the host alias. `default_peer` is optional: the New Session card then starts on that machine unless you pick `Local`.
+`name` is what the sidebar shows, `ssh` is the host alias. `default_peer` is optional: the New Session card then starts on that machine unless you pick `Local`. Leave it out if most of your work needs this machine.
 
-Moving a session (Claude only): `mixhub move ID --to Remote`, or `Move to Remote` in the sidebar preview, stops it here, carries the transcript and the exact working state of the git repo it runs in (commits, staged, unstaged and untracked files; nothing is committed or pushed), and resumes it there. Add `--carry PATH` for each other repo it changed, `--dry-run` to see the plan first, and `--from Remote` (or `Bring back here`) to bring it back. Until it comes back, the copy here is locked: it is never resumed here and shows as `→ title`. If a move is cut off, run it again or click `Finish move to Remote`.
+Moving a session (Claude only): `mixhub move ID --to Remote`, or `Move to Remote` in the sidebar preview, stops it here, carries the transcript and the exact working state of the git repo it runs in (commits, staged, unstaged and untracked files; nothing is committed or pushed), and resumes it there. Add `--carry PATH` for each other repo it changed, `--dry-run` to see the plan first, and `--from Remote` (or `Bring back here`) to bring it back. Until it comes back, the copy here is locked: it is never resumed here and shows as `→ title`. If a move is cut off, run it again or click `Finish move to Remote`. Scheduled tasks created inside the session don't move with it.
 
 On the receiving machine a move writes the transcript under `~/.claude/projects/` (a file it replaces is kept under `data/move-backups/`), the carried repos (a stale copy there is stashed, never reset), and a lock in `data/moved/`.
+
+Moving is kept deliberately small and won't grow: no guessing which repos to carry, no choosing a machine by load, no moving other agents. If Claude Code gains its own machine-to-machine move, MixHub's will be removed, keeping only the lock and the `→` marker.
 
 ## Web workbench and notifications
 
@@ -180,7 +185,7 @@ On the receiving machine a move writes the transcript under `~/.claude/projects/
   <img alt="The MixHub web workbench: a session list with quota on the left and a Claude Code transcript on the right" src=".github/assets/web-light.png">
 </picture>
 
-- `mixhub web` serves a loopback-only web UI: search across all sessions and full transcripts. The terminal workspace is where MixHub gets used day to day; the web workbench sees much less use and has rougher edges, so please [open an issue](../../issues) when something there looks wrong.
+- `mixhub web` serves a loopback-only web UI: search across all sessions and full transcripts. Its sidebar shows the same machine rows as the terminal footer (the other machine's from the terminal sidebar's last poll). The terminal workspace is where MixHub gets used day to day; the web workbench sees much less use and has rougher edges, so please [open an issue](../../issues) when something there looks wrong.
 - `mixhub notify` sends a one-way message to Telegram, a Slack incoming webhook or any URL that takes a JSON POST. It only tells you something happened; replying and approving stay in the agents' own remote control.
 
 ### Notification channels
@@ -280,6 +285,7 @@ Python standard library only. The code lives in the `mixhub` package:
 | `mixhub/tui` | The curses sidebar, preview reader and window header (`HubTUI`, composed from one mixin per concern) |
 | `mixhub/tmux` | The two tmux servers: outer workspace, the `hubpool` window pool, headers, home shell |
 | `mixhub/handoff` | Handoff extraction and rendering |
+| `mixhub/move` | A second machine: `ls --json` and its poller, moving a Claude session (transcript, git carry, locks) |
 | `mixhub/channels` | One-way notifications: Telegram Bot API, Slack incoming webhook |
 | `mixhub/probe` | Reading an agent's screen: working, waiting for approval, menus |
 | `mixhub/proc` | Process identity and classification, safe-kill guards |
@@ -295,7 +301,7 @@ The workspace is two private tmux servers, neither of them your default one, so 
 
 ## Roadmap
 
-- An agent-facing command set (list sessions, read another session's recent turns) and a skill so agents can use MixHub themselves.
+- A skill so agents can use MixHub themselves. The `--json` commands (`ls`, `new`, `open`, `move`) exist; reading another session's recent turns doesn't yet.
 - Broader Linux polish.
 
 ## Development

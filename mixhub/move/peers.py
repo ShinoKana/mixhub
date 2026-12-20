@@ -2,7 +2,7 @@
 
 Preferences: `"peers": [{"name": "Remote", "ssh": "remote"}]` (ssh host alias; key-based login, no prompts).
 A background poller runs `mixhub ls --json` on each peer and writes `<state>/peers/<name>.json`;
-the sidebar and the web only ever read that cache (`read_cached`).
+only the terminal sidebar polls; the sidebar and the web (machine rows only) read that cache (`read_cached`).
 """
 from __future__ import annotations
 
