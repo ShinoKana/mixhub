@@ -1063,7 +1063,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                     hdr_app.stdscr.addstr.reset_mock()
                     hdr_app.draw()
                 row0 = {c.args[2]: c.args[1] for c in hdr_app.stdscr.addstr.call_args_list if c.args[0] == 0}
-                self.assertEqual(row0.get("old 2.1.316 · 2.1.318 installed"), 90 - 2 - len("old 2.1.316 · 2.1.318 installed"))
+                self.assertEqual(row0.get("Claude Code 2.1.316 · 2.1.318 installed"), 90 - 2 - len("Claude Code 2.1.316 · 2.1.318 installed"))
                 with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.316"):
                     hdr_app.stdscr.addstr.reset_mock()
                     hdr_app.draw()

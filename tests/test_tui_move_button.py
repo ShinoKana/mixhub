@@ -120,7 +120,7 @@ class MoveButtonTest(TP.PeersTuiTest):
 
     def test_running_session_header_offers_move(self):
         app = self.header_app()
-        self.assertEqual(self.header_items(app), [("Move to Remote", "move_to:Remote")])
+        self.assertEqual(self.header_items(app), [("⇢ Move to Remote", "move_to:Remote")])
         x0, x1, act = app._relay_hits[1][0]
         self.assertEqual(act, "move_to:Remote")
         self.assertLessEqual(x1, 90 - 1)
@@ -143,7 +143,68 @@ class MoveButtonTest(TP.PeersTuiTest):
     def test_header_drawn_with_move_label(self):
         app = self.header_app()
         texts = self.drawn_texts(app)
-        self.assertTrue(any("Move to Remote" in t for t in texts))
+        self.assertTrue(any("⇢ Move to Remote" in t for t in texts))
+
+    def test_header_row1_offers_restart_to_update_next_to_move(self):
+        app = self.header_app(cliVersion="2.1.351")
+        with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.354"):
+            self.assertEqual(self.header_items(app),
+                             [("↻ Restart to update", "cli_restart"), ("⇢ Move to Remote", "move_to:Remote")])
+            texts = self.drawn_texts(app)
+            self.assertIn("Claude Code 2.1.351 · 2.1.354 installed", texts)  # Row 0 says why, and is not a button
+            app._compute_preview_bar_state(2, 90, 0, False)
+            x0, _, act = app._relay_hits[1][0]
+            self.assertEqual(act, "cli_restart")
+            with patch.object(type(app), "_restart_this_session_now") as rs:
+                app._handle_mouse((0, x0 + 2, 1, False))
+            rs.assert_called_once()
+            # while it works a note takes the button's place and is not clickable
+            app._ver_hint_note = ("restarting…", time.monotonic() + 30)
+            self.assertEqual(self.header_items(app)[0], ("restarting…", "label"))
+            self.assertNotIn("cli_restart", [a for _, _, a in app._relay_hits[1]])
+            self.assertIn(" restarting… ", self.drawn_texts(app))
+
+    def test_a_finished_restart_leaves_no_note_and_no_button(self):
+        app = self.header_app(cliVersion="2.1.351")
+        with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.354"):
+            app._ver_hint_note = ("", time.monotonic() + 6)
+            self.assertEqual(self.header_items(app), [("⇢ Move to Remote", "move_to:Remote")])
+
+    def test_an_expired_note_is_dropped_and_redrawn(self):
+        app = self.header_app(cliVersion="2.1.351")
+        app._ver_hint_note = ("can't restart now: it is working", time.monotonic() + 0.05)
+        app._dirty = False
+        r, w = os.pipe()
+        try:
+            with patch("sys.stdin", os.fdopen(r)), patch.object(type(app), "_sync_terminal_size"):
+                t0 = time.monotonic()
+                app._wait_reader_event_kqueue()
+            self.assertLess(time.monotonic() - t0, 1.0)
+            self.assertIsNone(app._ver_hint_note)
+            self.assertTrue(app._dirty)
+        finally:
+            os.close(w)
+
+    def test_header_up_to_date_has_no_restart(self):
+        app = self.header_app(cliVersion="2.1.354")
+        with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.354"):
+            self.assertEqual(self.header_items(app), [("⇢ Move to Remote", "move_to:Remote")])
+
+    def test_auto_restart_pass_only_with_the_preference(self):
+        app = self.make()
+        self.local(app, isLive=True, cliVersion="2.1.351")
+        with patch("mixhub.hub.cli_restart.installed_claude_version", return_value="2.1.354"), \
+                patch("mixhub.hub.cli_restart.run_pass", return_value=[]) as rp, \
+                patch.object(type(app), "_restart_worker_hub", return_value=object()):
+            with patch("mixhub.hub.cli_restart.auto_enabled", return_value=False):
+                app._maybe_restart_old_sessions()
+            self.assertIsNone(getattr(app, "_cli_restart_thread", None))
+            with patch("mixhub.hub.cli_restart.auto_enabled", return_value=True):
+                app._maybe_restart_old_sessions()
+                app._cli_restart_thread.join(2)
+        rp.assert_called_once()
+        self.assertEqual(rp.call_args.kwargs["limit"], 1)
+        self.assertEqual(rp.call_args.kwargs["exclude_ids"], {LOCAL_ID})
 
     # --- moved marker ----------------------------------------------------------------------------------------
     def test_moved_marker_changes_meta_pills_and_row(self):

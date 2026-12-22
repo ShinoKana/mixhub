@@ -32,7 +32,7 @@ def handle_cli_on_exit(tool: str, sid: str, wname: str, rc: int = 0, working_set
     4. User `/exit` / `Ctrl-D` (rc 0): drop it from `active_working_set.json` (moves `Active` -> `Recent`) and record
        `data/last_exit/<sid>.json`.
     Then close the window. Only when it was the window the user was looking at does the view move: `--reader` shows
-    this session's Preview and `pool:reader` is selected first.
+    this session's Preview and that view's reader window is selected first (in every view showing it).
     """
     eff_tool, eff_sid, eff_wname = _resolve_promoted_new_session(tool, sid, wname)
     env = dict(os.environ)
@@ -89,20 +89,26 @@ def handle_cli_on_exit(tool: str, sid: str, wname: str, rc: int = 0, working_set
             _clear_last_exit(eff_sid, exit_dir)
         # The server or window may already be gone. Do not navigate during shutdown.
         return 0
-    is_active = False
+    # Every workspace view (pool session `pool`, `pool-view-N`) whose current window this is: a second `mixhub`
+    # terminal is a view of its own, so asking only `pool` missed it and left that view on some other session.
+    viewers: list[str] = []
     if eff_wname:
         try:
             res = subprocess.run(
-                ["tmux", "-L", "hubpool", "display-message", "-p", "-t", f"pool:{eff_wname}", "#{window_active}"],
+                ["tmux", "-L", "hubpool", "list-windows", "-a", "-F", "#{session_name}\t#{window_name}\t#{window_active}"],
                 capture_output=True,
                 text=True,
                 env=env,
                 timeout=3,
             )
             out = res.stdout if isinstance(getattr(res, "stdout", None), str) else ""
-            is_active = out.strip() == "1"
+            for line in out.splitlines():
+                parts = line.split("\t")
+                if len(parts) == 3 and parts[1] == eff_wname and parts[2] == "1" and _paths.valid_pool_session(parts[0]):
+                    viewers.append(parts[0])
         except Exception:
-            is_active = False
+            viewers = []
+    is_active = bool(viewers)
     if rc_i != 0:
         # The CLI failed (e.g. `claude --resume` found no conversation), the user didn't leave the session: it stays
         # in `Active`, and a background window failing (a retried delivery, say) never moves the user's view.
@@ -124,13 +130,19 @@ def handle_cli_on_exit(tool: str, sid: str, wname: str, rc: int = 0, working_set
     if is_active or not wname:
         # Only the window the user was looking at hands the view to this session's Preview (an exit reported without
         # its window: nothing to tell it by)
-        _selection.write_active_selection({"tool": eff_tool or tool, "id": eff_sid or sid, "title": "", "path": ""}, activate_reader=True)
+        for view in viewers or [None]:
+            _selection.write_active_selection({"tool": eff_tool or tool, "id": eff_sid or sid, "title": "", "path": ""},
+                                              activate_reader=True, pool_session=view,
+                                              path=_paths.selection_path_for_view(view) if view else None)
     if not eff_wname:
         return 0
     try:
         if is_active:
+            cmd = ["tmux", "-L", "hubpool"]
+            for view in viewers:
+                cmd += ["select-window", "-t", f"{view}:reader", ";"]
             subprocess.run(
-                ["tmux", "-L", "hubpool", "select-window", "-t", "pool:reader", ";", "kill-window", "-t", f"pool:{eff_wname}"],
+                cmd + ["kill-window", "-t", f"pool:{eff_wname}"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=env,

@@ -122,9 +122,23 @@ def test_installed_claude_version_comes_from_the_versioned_symlink(tmp_path):
         assert cli_version.installed_claude_version() == "2.1.318"
 
 
+def test_installed_claude_version_from_the_app_bundle_layout(tmp_path):
+    # Newer installers link `claude` into `versions/bundles/<x.y.z>@<hash>/claude.app/Contents/MacOS/claude`
+    exe = tmp_path / "share" / "claude" / "versions" / "bundles" / "2.1.354@b8afcb8ba871.ae0d033c" / "claude.app" / "Contents" / "MacOS" / "claude"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("", encoding="utf-8")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    os.symlink(exe, bindir / "claude")
+    cli_version._installed_cache.clear()
+    with mock.patch("mixhub.core.cli_version.shutil.which", return_value=str(bindir / "claude")):
+        assert cli_version.installed_claude_version() == "2.1.354"
+    cli_version._installed_cache.clear()
+
+
 def test_old_version_hint_only_for_an_older_claude_session():
     with mock.patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.318"):
-        assert cli_version.old_version_hint({"tool": "claude", "cliVersion": "2.1.316"}) == "old 2.1.316 · 2.1.318 installed"
+        assert cli_version.old_version_hint({"tool": "claude", "cliVersion": "2.1.316"}) == "Claude Code 2.1.316 · 2.1.318 installed"
         assert cli_version.old_version_hint({"tool": "claude", "cliVersion": "2.1.318"}) == ""
         assert cli_version.old_version_hint({"tool": "claude", "cliVersion": "2.1.320"}) == ""
         assert cli_version.old_version_hint({"tool": "claude"}) == ""
@@ -144,7 +158,7 @@ def test_old_version_hint_reads_the_pid_file_when_the_session_has_no_version(tmp
     cli_version._running_cache.clear()
     with mock.patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.319"), \
             mock.patch("mixhub.core.cli_version.os.path.expanduser", return_value=str(tmp_path)):
-        assert cli_version.old_version_hint({"tool": "claude", "id": "s-live"}) == "old 2.1.311 · 2.1.319 installed"
+        assert cli_version.old_version_hint({"tool": "claude", "id": "s-live"}) == "Claude Code 2.1.311 · 2.1.319 installed"
         assert cli_version.old_version_hint({"tool": "claude", "id": "s-dead"}) == ""
 
 
@@ -257,9 +271,31 @@ def test_the_users_own_exit_still_shows_the_session_preview(tmp_path):
     try:
         from mixhub.tui import selection
 
-        tui.subprocess.run.return_value = SimpleNamespace(stdout="1\n", returncode=0)
+        tui.subprocess.run.return_value = SimpleNamespace(stdout="pool\tw-claude-s1\t1\npool\treader\t0\n", returncode=0)
         assert tui.handle_cli_on_exit("claude", "s1", "w-claude-s1", 0, working_set_path=str(ws_path)) == 0
         selection.write_active_selection.assert_called_once()
+    finally:
+        for p in patches:
+            p.stop()
+
+
+def test_exit_in_a_second_view_moves_that_view_to_the_preview(tmp_path):
+    """A second `mixhub` terminal is its own view (`pool-view-2`). `/exit` there must select that view's reader and
+    hand it the session's preview; checking only `pool` left the second view on whichever window tmux picked next."""
+    marker_dir, ws_path, patches = _exit_env(tmp_path)
+    try:
+        from mixhub.tui import selection
+
+        tui.subprocess.run.return_value = SimpleNamespace(
+            stdout="pool\treader\t1\npool\tw-claude-s1\t0\npool-view-2\tw-claude-s1\t1\npool-view-2\treader\t0\n",
+            returncode=0)
+        assert tui.handle_cli_on_exit("claude", "s1", "w-claude-s1", 0, working_set_path=str(ws_path)) == 0
+        selection.write_active_selection.assert_called_once()
+        kw = selection.write_active_selection.call_args.kwargs
+        assert kw["pool_session"] == "pool-view-2"
+        assert kw["path"].endswith("active_selection_hub-2.json")
+        kill = [c.args[0] for c in tui.subprocess.run.call_args_list if "kill-window" in c.args[0]]
+        assert kill and kill[-1][3:] == ["select-window", "-t", "pool-view-2:reader", ";", "kill-window", "-t", "pool:w-claude-s1"]
     finally:
         for p in patches:
             p.stop()

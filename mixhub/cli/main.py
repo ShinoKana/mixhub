@@ -49,6 +49,9 @@ USAGE = """Usage: mixhub [command]
                          add --carry PATH (repeatable) for each other repo it changed
   mixhub sleep ID [--json]
                          stop a session through the normal sleep checks (refuses busy or external ones)
+  mixhub restart-old [ID...] [--dry-run] [--json]
+                         restart Claude sessions that run an older Claude Code than the installed one, in place
+                         and only when idle; with IDs, just those (even if on screen)
   mixhub session|carry ...
                          the building blocks of `move`, for scripting it by hand (`--help` on each)
   mixhub pool-agent install|status|uninstall
@@ -106,6 +109,9 @@ def main():
     if command == "sleep" and len(args) >= 2:
         from mixhub.move.session_move import main_sleep
         return main_sleep(args[1:])
+    if command == "restart-old":
+        from mixhub.cli.tools import run_restart_old
+        return run_restart_old(args[1:])
     if command == "session" and len(args) >= 2:
         from mixhub.move.session_move import main_session
         return main_session(args[1:])

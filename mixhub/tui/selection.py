@@ -12,8 +12,10 @@ from mixhub.tui import paths as _paths
 
 def write_active_selection(session: dict | None, *, activate_reader: bool = False, close_window: str = "",
                            close_windows: list[str] | None = None, path: str | None = None,
-                           sync_title: bool = True):
+                           sync_title: bool = True, pool_session: str | None = None):
     sel_path = path or _paths._effective_active_sel_path()
+    # The view (pool session) this selection belongs to: the one reader window serves every view and switches that one
+    view = _paths.valid_pool_session(pool_session or os.environ.get("HUB_POOL_SESSION") or "pool") or "pool"
     try:
         os.makedirs(os.path.dirname(sel_path), exist_ok=True)
         tmp = f"{sel_path}.tmp.{os.getpid()}"
@@ -25,6 +27,7 @@ def write_active_selection(session: dict | None, *, activate_reader: bool = Fals
                 "path": session.get("path", ""),
                 "empty": False,
                 "ts": time.time(),
+                "poolSession": view,
                 **({"hubpoolWindow": session["hubpoolWindow"]} if session.get("hubpoolWindow") else {}),
             }
             if session
@@ -35,6 +38,7 @@ def write_active_selection(session: dict | None, *, activate_reader: bool = Fals
                 "path": "",
                 "empty": True,
                 "ts": time.time(),
+                "poolSession": view,
             }
         )
         if activate_reader:

@@ -30,6 +30,82 @@ from mixhub.core.launch import AGY_FILTER_MODULE, module_command
 class SessionActionsMixin:
     """What the sidebar does to sessions and to the workspace."""
 
+    def _restart_worker_hub(self):
+        """A Hub of its own for a worker thread, so a restart pass never races the sidebar's discovery."""
+        hub = getattr(self, "hub", None)
+        return type(hub)(getattr(hub, "home", None), getattr(hub, "root", None))
+
+    def _maybe_restart_old_sessions(self) -> None:
+        """Sidebar, once a minute with `auto_restart_old_sessions`: restart one idle session that runs an older Claude
+        Code, in its own pane (`mixhub.hub.cli_restart`), on a worker thread. The selected session waits."""
+        from mixhub.hub import cli_restart
+
+        if self.reader_only or getattr(self, "header_only", False) or not cli_restart.auto_enabled():
+            return
+        worker = getattr(self, "_cli_restart_thread", None)
+        if worker is not None and worker.is_alive():
+            return
+        if not any(cli_restart.version_behind(s) for s in self.sessions if s.get("isLive") and not s.get("_peer")):
+            return
+        cur = self.current_session()
+        excl = {cur["id"]} if cur else set()
+        try:
+            hub = self._restart_worker_hub()
+        except Exception:
+            return
+
+        def work():
+            try:
+                rows = cli_restart.run_pass(hub, exclude_ids=excl, limit=1)
+            except Exception:
+                return
+            for r in rows:
+                if r["action"] in ("restarted", "failed"):
+                    _diag.log_tui_diag("cli_restart", session_id=str(r["id"]), action=r["action"],
+                                       why=str(r.get("why") or ""), to=str(r.get("to") or ""))
+            if any(r["action"] == "restarted" for r in rows):
+                self._pending_dir_refresh = True
+
+        import threading
+        self._cli_restart_thread = threading.Thread(target=work, name="cli-restart", daemon=True)
+        self._cli_restart_thread.start()
+
+    def _restart_this_session_now(self) -> None:
+        """`--header` Row 1 `↻ Restart to update` click: restart this session now if it is safe, else say why."""
+        from mixhub.hub import cli_restart
+
+        s = self.current_session()
+        worker = getattr(self, "_cli_restart_thread", None)
+        if not s or (worker is not None and worker.is_alive()):
+            return
+        self._ver_hint_note = ("restarting…", time.monotonic() + 60)
+        self._dirty = True
+        try:
+            hub = self._restart_worker_hub()
+        except Exception:
+            self._ver_hint_note = ("can't restart here", time.monotonic() + 8)
+            return
+
+        def work():
+            try:
+                rows = cli_restart.run_pass(hub, ids=[s["id"]])
+            except Exception as exc:
+                rows = [{"action": "failed", "why": type(exc).__name__, "id": s["id"]}]
+            r = next((x for x in rows if x.get("id") == s["id"]), None) or {"action": "failed", "why": "not found"}
+            _diag.log_tui_diag("cli_restart", session_id=str(s["id"]), action=r["action"], why=str(r.get("why") or ""),
+                               asked=True)
+            if r["action"] == "restarted":
+                # No "restarted" note: the button going away says it. Keep it hidden until the row's version catches up
+                self._ver_hint_note = ("", time.monotonic() + 6)
+            else:
+                self._ver_hint_note = (f"can't restart now: {disp_trunc(cli_restart.plain_reason(r.get('why') or r['action']), 36)}",
+                                       time.monotonic() + 10)
+            self._dirty = True
+
+        import threading
+        self._cli_restart_thread = threading.Thread(target=work, name="cli-restart", daemon=True)
+        self._cli_restart_thread.start()
+
     def toggle_pin_session(self, target_s: dict):
         if target_s.get("_peer"):
             self.open_peer_session(target_s)

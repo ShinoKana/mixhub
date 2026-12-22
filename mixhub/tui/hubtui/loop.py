@@ -236,6 +236,7 @@ class EventLoopMixin:
                     self.hub.gc_idle_resident(exclude_ids=excl)
                 except Exception:
                     pass
+                self._maybe_restart_old_sessions()
         except Exception:
             time.sleep(0.25)
         finally:
@@ -411,11 +412,13 @@ class EventLoopMixin:
                         )
             now_mono = time.monotonic()
             startup_elapsed = now_mono - getattr(self, "_start_mono", 0.0)
+            note_until = (getattr(self, "_ver_hint_note", None) or ("", 0.0))[1]
             wait_timeout = 0.08 if (not is_header and startup_elapsed < 4.0) else 2.0
             for deadline in (
                 getattr(self, "_preview_pulse_until", 0.0),
                 getattr(self, "_preview_flash_until", 0.0),
                 getattr(self, "_preview_hint_until", 0.0),
+                note_until,
             ):
                 if deadline > now_mono:
                     wait_timeout = min(wait_timeout, max(0.02, deadline - now_mono + 0.01))
@@ -431,6 +434,9 @@ class EventLoopMixin:
                     pass
             if wait_timeout > 0.0:
                 kq.control([], 4, wait_timeout)
+            if note_until and note_until <= time.monotonic():
+                self._ver_hint_note = None  # nothing else redraws a quiet header: drop it and redraw once
+                self._dirty = True
             if any(
                 0.0 < d <= time.monotonic()
                 for d in (

@@ -57,6 +57,20 @@ def _effective_active_sel_path(root: str | None = None) -> str:
     return base
 
 
+def selection_path_for_view(pool_session: str | None) -> str:
+    """Selection file of the workspace view whose pool session is `pool_session`: `pool` -> `active_selection.json`
+    (`hub`), `pool-view-N` -> `active_selection_hub-N.json` (see `allocate_workspace_session_names`)."""
+    m = re.fullmatch(r"pool-view-(\d+)", str(pool_session or ""))
+    if not m or ACTIVE_SEL_PATH != _DEFAULT_ACTIVE_SEL_PATH:
+        return ACTIVE_SEL_PATH
+    return os.path.join(os.path.dirname(ACTIVE_SEL_PATH), f"active_selection_hub-{m.group(1)}.json")
+
+
+def valid_pool_session(name) -> str:
+    """`name` if it can be a pool session of this workspace (`pool`, `pool-view-N`), else empty."""
+    return str(name) if re.fullmatch(r"pool(-view-\d+)?", str(name or "")) else ""
+
+
 def newest_view_selection(base: str) -> str:
     """The selection file written last by any workspace view: `active_selection.json` (`hub`) or
     `active_selection_<outer>.json` (`hub-2`, opened by a second `mixhub` terminal). All views share one reader window,

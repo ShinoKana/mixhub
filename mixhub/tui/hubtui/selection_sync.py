@@ -196,6 +196,10 @@ class SelectionSyncMixin:
                 self._last_sel_sig = sel_sig
                 sel = self._read_active_selection()
                 if sel:
+                    view = _paths.valid_pool_session(sel.get("poolSession"))
+                    if view and self.reader_only and not getattr(self, "header_only", False):
+                        # One reader serves every view: act (Resume, Back, preview switch) on the view that picked this
+                        os.environ["HUB_POOL_SESSION"] = view
                     if sel.get("activateReader"):
                         activation = sel
                     if sel.get("empty") or not sel.get("id"):

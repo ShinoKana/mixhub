@@ -9,7 +9,9 @@ except ImportError:  # Windows without windows-curses installed
 import os
 import re
 import subprocess
+import time
 
+from mixhub.core.cli_version import old_version_hint
 from mixhub.core.textwidth import clean_single_line, disp_trunc, disp_width, disp_wrap
 from mixhub.tmux import pool as _pool
 from mixhub.tmux.outer import current_outer_session_name, current_pool_session_name
@@ -287,16 +289,26 @@ class ReaderMixin:
             self._header_relay_x = (-10, -10)
             hdr_info = {"title_x": title_x, "relay_items": [], "relay_hits": []}
             if header_only:
-                # Right end of Row 1: `Move to <Peer>` for a session running here (only with peers configured)
+                # Right end of Row 1: this session's actions as plain words on the band (bright; bold and underlined on
+                # hover): `↻ Restart to update` while it runs an older Claude Code, `⇢ Move to <Peer>` with peers set
+                hdr_actions: list[tuple[str, str]] = []
+                note = getattr(self, "_ver_hint_note", None)
+                if note and time.monotonic() < note[1]:
+                    if note[0]:
+                        hdr_actions.append((note[0], "label"))
+                elif old_version_hint(s):
+                    hdr_actions.append(("↻ Restart to update", "cli_restart"))
+                hdr_actions += [(f"⇢ {lbl}", act) for lbl, act in getattr(self, "header_move_specs", lambda _s: [])(s)]
                 x_end = w - 2
-                for lbl, act in reversed(getattr(self, "header_move_specs", lambda _s: [])(s)):
+                for lbl, act in reversed(hdr_actions):
                     txt = f" {lbl} "
                     x0 = x_end - disp_width(txt)
                     if x0 < title_x + 12:  # keep some of the title visible on a narrow pane
                         break
                     hdr_info["relay_items"].insert(0, (x0, txt, act))
-                    hdr_info["relay_hits"].insert(0, (x0, x0 + disp_width(txt), act))
-                    x_end = x0 - 1
+                    if act != "label":
+                        hdr_info["relay_hits"].insert(0, (x0, x0 + disp_width(txt), act))
+                    x_end = x0 - 2
                 if hdr_info["relay_hits"]:
                     self._relay_hits[1] = list(hdr_info["relay_hits"])
 

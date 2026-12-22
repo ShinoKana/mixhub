@@ -242,7 +242,8 @@ def activate_session_in_hubpool(
     win_id = _hubpool_window_id(pool_sess, wname, env)
     has_win = win_id is not None and (
         subprocess.run(
-            ["tmux", "-L", "hubpool", "select-window", "-t", win_id],
+            # `<view>:@N`: the window is in every view's session group; a bare `@N` lets tmux pick the view
+            ["tmux", "-L", "hubpool", "select-window", "-t", f"{pool_sess}:{win_id}"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=env,
@@ -324,7 +325,7 @@ def activate_session_in_hubpool(
             app._initialized_header_wins = init_wins
         init_wins.add(wname)
     subprocess.run(
-        ["tmux", "-L", "hubpool", "select-window", "-t", new_id if new_id.startswith("@") else f"{pool_sess}:{wname}"],
+        ["tmux", "-L", "hubpool", "select-window", "-t", f"{pool_sess}:{new_id}" if new_id.startswith("@") else f"{pool_sess}:{wname}"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=env,

@@ -193,7 +193,7 @@ class DrawMixin:
                 try:
                     if meta_x + disp_width(meta_part) < w - 1:
                         self.stdscr.addstr(0, meta_x, meta_part, curses.color_pair(hdr_dim_pair))
-                    # Right end of Row 0: a session still on an older Claude Code build (a hint; MixHub never restarts it)
+                    # Right end of Row 0: why Row 1 offers `↻ Restart to update` (the session runs an older Claude Code)
                     ver_hint = old_version_hint(s)
                     ver_x = w - 2 - disp_width(ver_hint)
                     if ver_hint and ver_x >= meta_x + disp_width(meta_part) + 2:

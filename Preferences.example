@@ -7,6 +7,7 @@
   "dispatch_scripts": ["my-agent-runner"],
   "update_check": true,
   "auto_sleep_hours": 0,
+  "auto_restart_old_sessions": false,
   "peers": [],
   "default_peer": ""
 }

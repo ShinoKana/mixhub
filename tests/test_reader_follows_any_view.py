@@ -62,6 +62,31 @@ class ReaderFollowsAnyViewTest(unittest.TestCase):
             self.assertEqual(Path(self.make(sidebar_only=True)._active_selection_path()),
                              self.data / "active_selection_hub-2.json")
 
+    def test_a_click_in_the_second_view_switches_that_views_reader(self):
+        """The shared reader used to select `pool:reader`, so a preview picked in `hub-2` showed up in `hub` and the
+        second terminal stayed on whatever session it was showing."""
+        with patch.dict(os.environ, {"HUB_OUTER_SESSION": "hub-2", "HUB_POOL_SESSION": "pool-view-2"}):
+            side = self.make(sidebar_only=True)
+            side._write_active_selection({"tool": "claude", "id": "s2", "title": "x"}, activate_reader=True)
+        sel = json.loads((self.data / "active_selection_hub-2.json").read_text(encoding="utf-8"))
+        self.assertEqual(sel["poolSession"], "pool-view-2")
+        reader = self.make(reader_only=True)
+        reader.sessions = [{"tool": "claude", "id": "s2", "title": "x"}]
+        reader.selected_idx = 0
+        with patch.dict(os.environ, {"TMUX": "x"}), \
+                patch("mixhub.tui.hubtui.selection_sync.subprocess.Popen") as pop, patch.object(reader, "draw"), \
+                patch.object(reader, "refresh_data"):
+            reader._sync_reader_selection()
+            self.assertEqual(os.environ.get("HUB_POOL_SESSION"), "pool-view-2")
+        cmd = pop.call_args.args[0]
+        self.assertEqual(cmd[3:6], ["select-window", "-t", "pool-view-2:reader"])
+
+    def test_first_view_selection_says_pool(self):
+        side = self.make(sidebar_only=True)
+        side._write_active_selection({"tool": "claude", "id": "s1", "title": "x"})
+        sel = json.loads((self.data / "active_selection.json").read_text(encoding="utf-8"))
+        self.assertEqual(sel["poolSession"], "pool")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -135,6 +135,8 @@ MixHub separates whether a session is listed as `Active` from whether its proces
 
 A session is never put to sleep while it is working or waiting for approval, has running subagents or open background tasks, or has user processes running on its terminal. If the process table can't be read, nothing is put to sleep. Only sessions running in MixHub's own windows are ever put to sleep, automatically or from the web; an agent you started in another terminal is listed but never stopped. `/exit` in the agent moves the session to `Recent`; a system shutdown keeps `Active` as it was.
 
+A Claude session keeps the Claude Code build it started with, so newer models only show up after it restarts. Its header then shows `Claude Code 2.1.351 · 2.1.354 installed` and a `↻ Restart to update` button next to the title; click it to restart that session in its own window (`claude --resume`, same conversation). If it can't restart right now, the button says why for a few seconds. `mixhub restart-old` does the same for every running session (`--dry-run` lists them first), and `"auto_restart_old_sessions": true` lets the sidebar do it by itself, one session a minute. A restart only happens when the sleep rules above would allow a sleep, and never while text you haven't sent sits in its prompt. Without a click it also waits until nobody is looking at the window and two minutes have passed since the last activity. Anything that lives only inside that process stops: background commands, servers the agent started, and schedules made in the session. A session seen to have any of those is left alone, but a schedule made far back in a long session can be missed, so check before restarting one that relies on it.
+
 On macOS, while an agent is working and the Mac runs on power, MixHub keeps it from idle-sleeping (`caffeinate -i`, released when the work ends; never on battery).
 
 ## Handoff between agents
@@ -172,7 +174,7 @@ Then add it to `Preferences` on the machine you sit at:
 
 `name` is what the sidebar shows, `ssh` is the host alias. `default_peer` is optional: the New Session card then starts on that machine unless you pick `Local`. Leave it out if most of your work needs this machine.
 
-Moving a session (Claude only): `mixhub move ID --to Remote`, or `Move to Remote` (in the sidebar preview, or at the right end of a running session's title row), stops it here, carries the transcript and the exact working state of the git repo it runs in (commits, staged, unstaged and untracked files; nothing is committed or pushed), and resumes it there. Add `--carry PATH` for each other repo it changed, `--dry-run` to see the plan first, and `--from Remote` (or `Bring back here`) to bring it back. Until it comes back, the copy here is locked: it is never resumed here and shows as `→ title`. If a move is cut off, run it again or click `Finish move to Remote`. Scheduled tasks created inside the session don't move with it.
+Moving a session (Claude only): `mixhub move ID --to Remote`, or `Move to Remote` (in the sidebar preview, or `⇢ Move to Remote` next to a running session's title), stops it here, carries the transcript and the exact working state of the git repo it runs in (commits, staged, unstaged and untracked files; nothing is committed or pushed), and resumes it there. Add `--carry PATH` for each other repo it changed, `--dry-run` to see the plan first, and `--from Remote` (or `Bring back here`) to bring it back. Until it comes back, the copy here is locked: it is never resumed here and shows as `→ title`. If a move is cut off, run it again or click `Finish move to Remote`. Scheduled tasks created inside the session don't move with it.
 
 On the receiving machine a move writes the transcript under `~/.claude/projects/` (a file it replaces is kept under `data/move-backups/`), the carried repos (a stale copy there is stashed, never reset), and a lock in `data/moved/`.
 
@@ -257,7 +259,8 @@ Everything works without configuration. Optional settings live in a JSON file na
   "agy_mouse_shim": "auto",
   "dispatch_scripts": ["my-agent-runner"],
   "update_check": true,
-  "auto_sleep_hours": 0
+  "auto_sleep_hours": 0,
+  "auto_restart_old_sessions": false
 }
 ```
 

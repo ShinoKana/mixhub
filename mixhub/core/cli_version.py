@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """`mixhub.core.cli_version`: Installed Claude Code version against the version a live session started with.
 
-Only a hint: a session on an older build keeps running it until it is restarted, and MixHub never restarts one
-itself (a restart drops Remote Control, and Claude Code refuses `/restart` after a `cd`).
+A session on an older build keeps running it until it is restarted. Claude Code's own `/restart` refuses after a
+`cd`; `mixhub.hub.cli_restart` restarts it in its pool pane instead (from the header hint, `mixhub restart-old`, or
+by itself with `auto_restart_old_sessions`).
 """
 from __future__ import annotations
 
@@ -20,8 +21,9 @@ _running_cache: dict[str, tuple[float, dict[str, str]]] = {}
 
 
 def installed_claude_version() -> str:
-    """Version of the `claude` on PATH, read from the native installer's `versions/<x.y.z>` symlink target.
-    Empty when it can't be told without running the binary (npm installs, wrappers)."""
+    """Version of the `claude` on PATH, read from the native installer's symlink target: `versions/<x.y.z>`, or
+    `versions/bundles/<x.y.z>@<hash>/claude.app/...` on newer builds. Empty when it can't be told without running the
+    binary (npm installs, wrappers)."""
     now = time.monotonic()
     hit = _installed_cache.get("claude")
     if hit and now - hit[0] < _CACHE_SEC:
@@ -29,9 +31,11 @@ def installed_claude_version() -> str:
     ver = ""
     path = shutil.which("claude")
     if path:
-        name = os.path.basename(os.path.realpath(path))
-        if _VERSION_RE.match(name):
-            ver = name
+        for part in reversed(os.path.realpath(path).split(os.sep)):
+            name = part.split("@", 1)[0]
+            if _VERSION_RE.match(name):
+                ver = name
+                break
     _installed_cache["claude"] = (now, ver)
     return ver
 
@@ -63,7 +67,8 @@ def _as_tuple(ver: str) -> tuple[int, ...]:
 
 
 def old_version_hint(s: dict) -> str:
-    """`old 2.1.316 · 2.1.318 installed` for a Claude session started on an older build, else empty."""
+    """`Claude Code 2.1.316 · 2.1.318 installed` for a Claude session started on an older build, else empty. The
+    session header shows it on Row 0 as the reason for the `↻ Restart to update` button on Row 1."""
     if not s or s.get("tool") != "claude":
         return ""
     running = str(s.get("cliVersion") or running_claude_versions().get(str(s.get("id") or ""), ""))
@@ -72,4 +77,4 @@ def old_version_hint(s: dict) -> str:
     installed = installed_claude_version()
     if not installed or _as_tuple(running) >= _as_tuple(installed):
         return ""
-    return f"old {running} · {installed} installed"
+    return f"Claude Code {running} · {installed} installed"

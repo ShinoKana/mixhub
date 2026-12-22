@@ -184,6 +184,16 @@ class SleepBlockersMixin:
         exe_base = os.path.basename(argv[idx]).lstrip("-")
         tail = argv[idx + 1:]
 
+        # Git's file-system monitor that Claude Code keeps for the repo it runs in, and the `sh` watchdog around it
+        # (`exec 3<&0; "$@" & ...; read -r _ <&3; kill 0`) that exits with its parent: the CLI's own helper, no task
+        # (`ps` drops the quotes, so the watchdog's script arrives split into words: match it on the raw line)
+        if tail[-2:] == ["fsmonitor--daemon", "run"] and (
+            exe_base == "git" or (exe_base == "sh" and tail[:1] == ["-c"]
+                                  and 'exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0)' in args
+                                  and any(os.path.basename(t) == "git" for t in tail))
+        ):
+            return True
+
         # System sleep-assertion helper `caffeinate` without a user utility command
         if exe_base == "caffeinate":
             i = 0

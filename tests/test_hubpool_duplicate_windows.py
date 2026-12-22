@@ -4,6 +4,7 @@ tmux can't select a window by name once two windows share it ("can't find window
 a Resume click both opened the same session, every later click took that failure for "no window" and started one more
 `claude --resume` of the same session.
 """
+import os
 import unittest
 from unittest import mock
 
@@ -60,14 +61,20 @@ class DuplicateWindowTest(unittest.TestCase):
         tmux = FakeTmux(["reader", WNAME, WNAME])
         self.assertTrue(self.activate(tmux))
         self.assertEqual(tmux.new_windows(), [])
-        self.assertIn(["select-window", "-t", "@2"], [c[:3] for c in tmux.calls])
+        self.assertIn(["select-window", "-t", "pool:@2"], [c[:3] for c in tmux.calls])
+
+    def test_a_second_view_selects_the_window_in_its_own_session(self):
+        tmux = FakeTmux(["reader", WNAME])
+        with mock.patch.dict(os.environ, {"HUB_POOL_SESSION": "pool-view-2"}):
+            self.assertTrue(self.activate(tmux))
+        self.assertIn(["select-window", "-t", "pool-view-2:@2"], [c[:3] for c in tmux.calls])
 
     def test_a_missing_window_is_created_once_and_selected_by_id(self):
         tmux = FakeTmux(["reader"])
         self.assertTrue(self.activate(tmux))
         self.assertEqual(len(tmux.new_windows()), 1)
         # A same-named window opened meanwhile by another process must not make this selection ambiguous
-        self.assertIn(["select-window", "-t", "@2"], [c[:3] for c in tmux.calls])
+        self.assertIn(["select-window", "-t", "pool:@2"], [c[:3] for c in tmux.calls])
 
 
 if __name__ == "__main__":
