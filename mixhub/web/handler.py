@@ -1,4 +1,4 @@
-"""Loopback HTTP API: same-origin checks, JSON responses, static files, and the `/api/*` routes over `Hub`."""
+"""Loopback HTTP API over `Hub` for a page that only looks: static files, reads, and two writes (pin, rename)."""
 from __future__ import annotations
 
 import http.server
@@ -12,6 +12,11 @@ from mixhub.core import paths
 from mixhub.hub.constants import TOOLS
 from mixhub.hub.shell import run
 from mixhub.hub.util import clean_hostname
+from mixhub.web.rows import web_detail, web_rows
+
+
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"),
+          **{f"/{name}": (name, "text/javascript; charset=utf-8") for name in ("settings.js", "markdown.js", "app.js")}}
 
 
 def machines_summary(hub) -> list:
@@ -94,33 +99,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     rss_mb = 0.0
                 return self.send_json({"ok": True, "service": "agent-session-hub", "brand": "MixHub", "hostname": clean_hostname(), "pid": os.getpid(), "rss_mb": rss_mb})
-            if url.path == "/api/channels/status":
-                return self.send_json(self.server.hub.channel_manager().status())
-            if url.path == "/api/channels/hooks-config":
-                return self.send_json(self.server.hub.channels_hooks_config())
             if url.path == "/api/quota":
                 from mixhub.tui.quota import get_cli_quota_metrics
                 return self.send_json({"items": get_cli_quota_metrics()})
-            if url.path == "/api/doctor":
-                return self.send_json(self.server.hub.doctor())
-            handoff_get = re.fullmatch(r"/api/handoff/([^/]+)", url.path)
-            if handoff_get:
-                return self.send_json(self.server.hub.get_handoff(urllib.parse.unquote(handoff_get[1])))
             if url.path == "/api/sessions":
                 data = self.server.hub.listing(urllib.parse.parse_qs(url.query))
-                records = data.pop("sessions")
+                data["sessions"] = web_rows(self.server.hub, data["sessions"])
                 data["machines"] = machines_summary(self.server.hub)
-                self.response_headers()
-                self.wfile.write(json.dumps(data, ensure_ascii=False).encode()[:-1] + b',"sessions":[')
-                for n, record in enumerate(records):
-                    self.wfile.write((b"," if n else b"") + json.dumps(record, ensure_ascii=False).encode())
-                self.wfile.write(b"]}")
-                return
+                return self.send_json(data)
             match = re.fullmatch(r"/api/sessions/(" + "|".join(TOOLS) + r")/([^/]+)", url.path)
             if match:
                 session = self.server.hub.get(match[1], urllib.parse.unquote(match[2]))
                 self.response_headers()
-                self.wfile.write(b'{"session":' + json.dumps(self.server.hub.public(session), ensure_ascii=False).encode() + b',"messages":[')
+                self.wfile.write(b'{"session":' + json.dumps(web_detail(self.server.hub, session), ensure_ascii=False).encode() + b',"messages":[')
                 count = 0
                 for item in self.server.hub.transcript(session):
                     data = json.dumps(item, ensure_ascii=False).encode()
@@ -128,7 +119,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     count += 1
                 self.wfile.write(b'],"messageCount":' + str(count).encode() + b'}')
                 return
-            static = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8")}
             if url.path == "/i18n.js":
                 from mixhub.i18n import web_script
 
@@ -139,8 +129,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if url.path == "/favicon.ico":
                 self.response_headers(204, length=0)
                 return
-            if url.path in static:
-                name, mime = static[url.path]
+            if url.path in STATIC:
+                name, mime = STATIC[url.path]
                 with open(os.path.join(paths.WEB_STATIC_DIR, name), "rb") as f:
                     data = f.read()
                 self.response_headers(content_type=mime, length=len(data))
@@ -165,15 +155,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError("Expected JSON object")
             path = urllib.parse.urlsplit(self.path).path
-            if path == "/api/hibernate-idle":
-                return self.send_json(self.server.hub.hibernate_idle(body))
-            if path == "/api/handoff":
-                return self.send_json(self.server.hub.handoff(body))
-            if path == "/api/sync-rules":
-                return self.send_json(self.server.hub.sync_rules(body))
-            if path == "/api/channels/notify":
-                return self.send_json(self.server.hub.channels_notify(body))
-            match = re.fullmatch(r"/api/sessions/(" + "|".join(TOOLS) + r")/([^/]+)/(focus|hibernate|resume|rename|pin|metadata|handoff|send)", path)
+            match = re.fullmatch(r"/api/sessions/(" + "|".join(TOOLS) + r")/([^/]+)/(rename|pin)", path)
             if not match:
                 raise KeyError("Not found")
             self.send_json(self.server.hub.action(match[1], urllib.parse.unquote(match[2]), match[3], body))

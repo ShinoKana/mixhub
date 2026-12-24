@@ -59,7 +59,7 @@ Requirements: Python 3.10+ and `tmux` (developed on tmux 3.6).
 | Platform | Status |
 | :--- | :--- |
 | macOS | Supported |
-| Linux, Windows via WSL | Experimental: the workspace, web workbench and CLI work; Terminal.app tab switching and the Dock badge are macOS-only |
+| Linux, Windows via WSL | Experimental: the workspace, web page and CLI work; Terminal.app tab switching and the Dock badge are macOS-only |
 | Native Windows | Not supported; run MixHub inside WSL |
 
 ```bash
@@ -70,7 +70,7 @@ The script installs the `mixhub-cli` package (it provides the `mixhub` command) 
 
 ```bash
 mixhub           # open or reattach to the workspace
-mixhub web       # local web workbench at http://127.0.0.1:8765
+mixhub web       # local web page at http://127.0.0.1:8765
 mixhub doctor    # check agent CLIs, tmux, notification channels and terminal settings
 ```
 
@@ -133,7 +133,7 @@ Without it the footer estimates Claude's quota from transcripts.
 
 MixHub separates whether a session is listed as `Active` from whether its process is running. Sessions keep running until you `/exit` them or close them from the sidebar. To have idle ones put to sleep (process stopped, session kept in `Active`, resumed in place when you click it), set `auto_sleep_hours` in `Preferences`; it is off by default.
 
-A session is never put to sleep while it is working or waiting for approval, has running subagents or open background tasks, or has user processes running on its terminal. If the process table can't be read, nothing is put to sleep. Only sessions running in MixHub's own windows are ever put to sleep, automatically or from the web; an agent you started in another terminal is listed but never stopped. `/exit` in the agent moves the session to `Recent`; a system shutdown keeps `Active` as it was.
+A session is never put to sleep while it is working or waiting for approval, has running subagents or open background tasks, or has user processes running on its terminal. If the process table can't be read, nothing is put to sleep. Only sessions running in MixHub's own windows are ever put to sleep; an agent you started in another terminal is listed but never stopped. `/exit` in the agent moves the session to `Recent`; a system shutdown keeps `Active` as it was.
 
 A Claude session keeps the Claude Code build it started with, so newer models only show up after it restarts. Its header then shows a `↻ Restart to update` button; click it to restart that session in its own window (`claude --resume`, same conversation). If it can't restart right now, the button says why for a few seconds. `mixhub restart-old` does the same for every running session (`--dry-run` lists them first), and `"auto_restart_old_sessions": true` lets the sidebar do it by itself, one session a minute. A restart only happens when the sleep rules above would allow a sleep, and never while text you haven't sent sits in its prompt. Without a click it also waits until nobody is looking at the window and two minutes have passed since the last activity. Anything that lives only inside that process stops: background commands, servers the agent started, and schedules made in the session. A session seen to have any of those is left alone, but a schedule made far back in a long session can be missed, so check before restarting one that relies on it.
 
@@ -195,14 +195,15 @@ Text you select in a session goes to this machine's clipboard. When you are look
 
 **What to expect.** This part is experimental and has only been used between two Macs with one peer. Linux on either side, or more than one peer, is untested. Not supported: different user names or home folder paths on the two machines, and moving Codex, Antigravity or other agents. A move carries the conversation and its git repo, nothing else: files outside the repo, API keys, browser logins and scheduled jobs have to be on the other machine already. The transcript is sent in one go, so over a slow or unstable link a very long session (hundreds of MB) can fail; nothing is lost, run the move again on a better connection. Try `--dry-run` and a session you can spare first.
 
-## Web workbench and notifications
+## Web page and notifications
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/web-dark.png">
-  <img alt="The MixHub web workbench: a session list with quota on the left and a Claude Code transcript on the right" src=".github/assets/web-light.png">
+  <img alt="The MixHub web page: a session list with quota on the left and a Claude Code transcript on the right" src=".github/assets/web-light.png">
 </picture>
 
-- `mixhub web` serves a loopback-only web UI: search across all sessions and full transcripts. Its sidebar shows the same machine rows as the terminal footer (the other machine's from the terminal sidebar's last poll). The terminal workspace is where MixHub gets used day to day; the web workbench sees much less use and has rougher edges, so please [open an issue](../../issues) when something there looks wrong.
+- `mixhub web` serves a loopback-only page for looking at sessions, on a computer or a phone. It lists `Pinned`, `Active` and `Recent` by the same rules as the sidebar and marks which sessions are working, waiting for you or unread. The search above the list covers titles, prompts (the first and the latest), folders and session ids, not whole conversations; inside an open conversation you can search all of it, step through your prompts and copy the session id or the resume command. Quota and one line per machine sit at the bottom (the other machine's numbers come from the terminal sidebar's last poll).
+- The page can pin and rename a session and changes nothing else. Reading a session there leaves it unread in the terminal. To write to a session, use the terminal, or, for a live Claude session connected to Remote Control, the page's `Reply in Claude` link, which opens it on claude.ai.
 - `mixhub notify` sends a one-way message to Telegram, a Slack incoming webhook or any URL that takes a JSON POST. It only tells you something happened; replying and approving stay in the agents' own remote control.
 
 ### Notification channels
@@ -227,7 +228,7 @@ Nothing is sent until you set up a channel in `~/.config/mixhub/channels.json`. 
 - Slack posts to the channel the incoming webhook belongs to.
 - `webhook` receives `{"text", "title", "session_id", "tool", "topic"}`.
 
-The notification settings in the web workbench (the bell) show which channels are set up and send a test message.
+`mixhub doctor` shows which channels are set up.
 
 ```bash
 mixhub notify "Deploy finished"                  # every configured channel
@@ -244,13 +245,13 @@ A hook sends to every configured channel, sends nothing when none is configured,
 
 ## Language
 
-The web workbench, terminal messages and handoff bundles are in English, Chinese or Japanese. Terminal text and handoff bundles use `MIXHUB_LANGUAGE`, else `"language"` in Preferences (`"auto"`, `"en"`, `"zh"`, `"ja"`), else your locale. The web workbench uses the language picked in its settings (`,`), else the Preferences language, else your browser's. Notifications follow the language you write to the agent in. Text missing in a language falls back to English.
+The web page, terminal messages and handoff bundles are in English, Chinese or Japanese. Terminal text and handoff bundles use `MIXHUB_LANGUAGE`, else `"language"` in Preferences (`"auto"`, `"en"`, `"zh"`, `"ja"`), else your locale. The web page uses the language picked in its settings (`,`), else the Preferences language, else your browser's. Notifications follow the language you write to the agent in. Text missing in a language falls back to English.
 
 Translations are one JSON file per language in [`mixhub/i18n/`](mixhub/i18n). To add a language, copy `en.json` to `<code>.json`, translate the values (keep the `{placeholders}`), and add the code to `LANGUAGES` in `mixhub/i18n/__init__.py`. Partial translations are fine.
 
 ## Security
 
-The web workbench and its API listen on `127.0.0.1` only and have no login. They can read every transcript MixHub sees and type into running agent sessions, so treat the port like a shell:
+The web page and its API listen on `127.0.0.1` only and have no login. They can read every transcript MixHub sees, and pin and rename sessions, so treat the port as private:
 
 - Other programs and other users on the same machine can reach it. Don't run MixHub on a shared machine you don't trust.
 - Requests from websites in your browser are refused: the server checks the `Host` header (against DNS rebinding), `Origin` and `Sec-Fetch-Site`, only accepts JSON for anything that changes state, and sends a strict Content-Security-Policy.
@@ -285,12 +286,12 @@ Everything works without configuration. Optional settings live in a JSON file na
 | :--- | :--- |
 | `MIXHUB_HOME` | State directory |
 | `MIXHUB_PREFERENCES_PATH` | Preferences file |
-| `MIXHUB_PORT` | Web workbench port (default `8765`) |
+| `MIXHUB_PORT` | Web page port (default `8765`) |
 | `MIXHUB_LANGUAGE` | Interface language, over Preferences and the locale |
 | `MIXHUB_NO_OPEN=1` | `mixhub web` starts the daemon without opening a browser |
 | `MIXHUB_NO_UPDATE_CHECK=1` | No daily update check |
 
-`host_label` is the machine name shown in the web workbench (the hostname by default). `dispatch_scripts` names your own wrapper scripts that start agents headlessly, so their sessions are not mistaken for interactive ones. Sessions another agent started are hidden by what their CLI records (subagents, headless runs, Codex tasks whose `originator` is Claude Code). For older sessions without such a record, prompts that your own automation sends can be hidden with `data/local_rules.json` (`automated_prefixes`, `automated_substrings`, and `codex_automated_prefixes` for Codex only); `mixhub doctor --hidden` lists every session a text rule hides. Notes your own tools type into an agent on another agent's behalf go in `relayed_prefixes`: they never count as you having used a session, but don't hide one either.
+`host_label` is the machine name shown in the web page (the hostname by default). `dispatch_scripts` names your own wrapper scripts that start agents headlessly, so their sessions are not mistaken for interactive ones. Sessions another agent started are hidden by what their CLI records (subagents, headless runs, Codex tasks whose `originator` is Claude Code). For older sessions without such a record, prompts that your own automation sends can be hidden with `data/local_rules.json` (`automated_prefixes`, `automated_substrings`, and `codex_automated_prefixes` for Codex only); `mixhub doctor --hidden` lists every session a text rule hides. Notes your own tools type into an agent on another agent's behalf go in `relayed_prefixes`: they never count as you having used a session, but don't hide one either.
 
 ## Architecture
 
@@ -309,7 +310,7 @@ Python standard library only. The code lives in the `mixhub` package:
 | `mixhub/proc` | Process identity and classification, safe-kill guards |
 | `mixhub/rules` | Shared agent rules compiler and workspace trust |
 | `mixhub/filters/agy_claude` | Optional PTY filter for AGY (theme, cursor, mouse) |
-| `mixhub/web` | Loopback HTTP API and assets for the web workbench |
+| `mixhub/web` | Loopback HTTP API and assets for the web page |
 | `mixhub/cli` | The `mixhub` command |
 | `mixhub/core` | Shared paths, launch commands, preferences, session states |
 
@@ -328,7 +329,7 @@ The workspace is two private tmux servers, neither of them your default one, so 
 python3 -m pytest -q
 ```
 
-`python3 scripts/demo_seed.py ~/.cache/mixhub-demo --web 8799` serves the web workbench on made-up sessions, which is how the screenshots are taken.
+`python3 scripts/demo_seed.py ~/.cache/mixhub-demo --web 8799` serves the web page on made-up sessions, which is how the screenshots are taken.
 
 The tests never touch your real sessions or tmux servers: every state path is redirected to a temp directory and tmux tests use private sockets. `tests/test_oss_desensitize_and_cc_ds.py` checks every tracked file for personal paths and names.
 

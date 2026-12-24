@@ -9,6 +9,7 @@ except ImportError:  # Windows without windows-curses installed
 import os
 import time
 
+from mixhub.core.session_rows import row_state, section_index
 from mixhub.core.textwidth import disp_trunc, disp_width
 from mixhub.tui import diag as _diag
 from mixhub.tui.badges import (
@@ -365,10 +366,8 @@ class DrawMixin:
                 is_sel = idx == self.selected_idx
                 is_hov = (idx == self.hover_idx) and not is_sel
                 show_row_actions = is_hov or (is_sel and hy == ry and 0 <= hx < left_w - 1)
-                s_state = s.get("agentState") or ("working" if s.get("isLive") else "dormant")
-                is_working_now = (s_state == "working")
-                is_wait = (not is_working_now) and s_state in ("wait_input", "wait")
-                is_unread = False if (is_sel or is_working_now) else self.is_session_unread(s)
+                is_unread = not is_sel and self.is_session_unread(s)
+                age_state_key = row_state(s, is_unread)
                 row_layout_fn = render_sidebar_row_cells if is_legacy_single_mock else layout_sidebar_row_32
                 machine = s["_peer"]["name"] if s.get("_peer") else self.moved_peer_of(s)
                 cells = row_layout_fn(s, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
@@ -383,23 +382,10 @@ class DrawMixin:
                 # 3) failed/interrupted unread: warning red 167 (P_STAT_T4);
                 # 4) unread: sage moss green 108 (P_STAT_T1);
                 # 5) seen: calm dim gray 240 (P_DIM) / 244 (P_META) selected.
-                is_failed_unread = bool(
-                    is_unread and (s.get("failed") or s.get("interrupted") or s_state in ("failed", "interrupted"))
-                )
-                if is_wait:
-                    age_state_key = "wait_input"
-                elif is_working_now:
-                    age_state_key = "working"
-                elif is_failed_unread:
-                    age_state_key = "failed"
-                elif is_unread:
-                    age_state_key = "unread"
-                else:
-                    age_state_key = "seen"
                 if is_legacy_single_mock:
-                    highlight_age = False if is_working_now else cells["show_dot"]
+                    highlight_age = cells["show_dot"]
                 else:
-                    highlight_age = False if is_working_now else (is_wait or is_unread)
+                    highlight_age = age_state_key == "wait_input" or is_unread
 
                 try:
                     sel_band_pair = P_USER_BOX
@@ -407,13 +393,7 @@ class DrawMixin:
                     brand_pair = cells["agent_sel_pair"] if is_sel else (cells["agent_hov_pair"] if is_hov else cells["agent_pair"])
                     if is_sel or is_hov:
                         self.stdscr.addstr(ry, 1, "   ", curses.color_pair(bg_pair))
-                    is_recent_bucket = (
-                        not is_legacy_single_mock
-                        and not s.get("pinned")
-                        and not s.get("isLive")
-                        and not s.get("inWorkingSet")
-                        and s_state not in ("working", "wait_input", "interrupted")
-                    )
+                    is_recent_bucket = not is_legacy_single_mock and section_index(s) == 2
                     self.stdscr.addstr(
                         ry, cells["dot_x"], cells["dot_ch"],
                         curses.color_pair(brand_pair) | (curses.A_BOLD if (is_sel and not is_recent_bucket) or cells["is_bold"] else 0),

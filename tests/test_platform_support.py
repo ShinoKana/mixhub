@@ -113,40 +113,15 @@ class CliPlatformMessagesTest(unittest.TestCase):
 
 
 class TerminalAppOnlyActionsTest(unittest.TestCase):
-    """Resume / focus from the web UI drive Terminal.app; elsewhere they explain instead of failing on `osascript`."""
-
-    def setUp(self):
+    def test_focus_off_macos_explains_instead_of_failing_on_osascript(self):
         from mixhub.hub.hub import Hub
 
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        home = Path(self.tmp.name)
-        sid = "11111111-2222-4333-8444-555555555555"
-        tx = home / ".claude/projects/p" / f"{sid}.jsonl"
-        tx.parent.mkdir(parents=True)
-        tx.write_text('{"type": "user", "cwd": "/work/app", "message": {"role": "user", "content": "hi"}}\n')
-        (home / "hub").mkdir()
-        self.hub = Hub(str(home), str(home / "hub"))
-        self.hub.processes = lambda: []
-        self.hub.open_files = lambda _: {}
-        self.sid = sid
-
-    def test_resume_off_macos_names_the_command_to_run(self):
-        with mock.patch("mixhub.hub.actions.sys.platform", "linux"), mock.patch("mixhub.hub.actions.run") as run:
+        with mock.patch("mixhub.hub.actions.sys.platform", "linux"), \
+                mock.patch("mixhub.hub.actions.run", side_effect=FileNotFoundError) as run:
             with self.assertRaises(ValueError) as cm:
-                self.hub.action("claude", self.sid, "resume", {})
-        run.assert_not_called()
-        self.assertIn("claude --resume " + self.sid, str(cm.exception))
+                Hub.focus(mock.Mock(), {"tty": "pts/3"}, False)
         self.assertIn("Terminal.app", str(cm.exception))
-
-    def test_resume_dry_run_still_reports_the_command_off_macos(self):
-        with mock.patch("mixhub.hub.actions.sys.platform", "linux"):
-            result = self.hub.action("claude", self.sid, "resume", {"dry_run": True})
-        self.assertEqual(result["command"], "cd /work/app && claude --resume " + self.sid)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual([c.args[0][0] for c in run.call_args_list], ["tmux"])
 
 
 class PollQueueTest(unittest.TestCase):

@@ -1,7 +1,6 @@
 """Send text to a session: type it into the session's tmux pane, or resume a dormant session headless.
 
-This is what the TUI and web composers (and the web approval bar) use, through `Hub.action(tool, id, "send", body)`
-/ `POST /api/sessions/<tool>/<id>/send`.
+This is what the TUI composer uses, through `Hub.action(tool, id, "send", body)`.
 """
 from __future__ import annotations
 

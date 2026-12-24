@@ -77,7 +77,7 @@ class LanguageTest(unittest.TestCase):
         self.assertTrue(script.startswith("window.MIXHUB_I18N = "))
         doc = json.loads(script[len("window.MIXHUB_I18N = "):].rstrip().rstrip(";"))
         self.assertEqual(doc["preference"], "ja")
-        self.assertEqual(doc["strings"]["ja"]["web.send"], "送信")
+        self.assertEqual(doc["strings"]["ja"]["web.save"], "保存")
         self.assertTrue(all(k.startswith("web.") for lang in doc["strings"].values() for k in lang))
 
 
@@ -95,16 +95,16 @@ class TranslationFilesTest(unittest.TestCase):
     def test_web_markup_and_script_keys_exist(self):
         en = i18n.table("en")
         html = (STATIC / "index.html").read_text(encoding="utf-8")
-        js = (STATIC / "app.js").read_text(encoding="utf-8")
-        used = set(re.findall(r'data-i18n(?:-\w+)?="([^"]+)"', html)) | set(re.findall(r"\bt\('([\w.]+)'", js))
-        self.assertGreater(len(used), 100)
+        js = "".join(p.read_text(encoding="utf-8") for p in STATIC.glob("*.js"))
+        used = set(re.findall(r'data-i18n(?:-\w+)?="([^"]+)"', html)) | set(re.findall(r"'(web\.[\w.]*\w)'", js))
+        self.assertGreater(len(used), 60)
         self.assertEqual(sorted(used - set(en)), [])
 
     def test_web_ui_source_is_english(self):
         # Translations live in mixhub/i18n; only the language picker names languages in their own script
         html = (STATIC / "index.html").read_text(encoding="utf-8").replace(">中文<", "").replace(">日本語<", "")
-        js = (STATIC / "app.js").read_text(encoding="utf-8")
-        for name, text in (("index.html", html), ("app.js", js)):
+        scripts = [(p.name, p.read_text(encoding="utf-8")) for p in sorted(STATIC.glob("*.js"))]
+        for name, text in [("index.html", html), *scripts]:
             self.assertIsNone(re.search(r"[぀-ヿ一-鿿]", text), name)
 
 

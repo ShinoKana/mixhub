@@ -34,7 +34,7 @@ def create_handoff(
          and rich Handoff Bundle (`resume_state`, `effective_root`, recent verbatim turns, key files).
       3. Persist `<id>.md` and `<id>.yaml` to `<hub.root>/data/handoffs/`.
       4. Update `handoffChain` in `hub_state.json` so `server.py`, `tui.py` (`●●`),
-         and `mixhub/web/static/index.html` (stacked SVG badges) reflect the relay chain.
+         and `mixhub/web/static/app.js` (two-color badge) reflect the relay chain.
     """
     target = (to_tool or "").strip().lower()
     prov = (provider or "").strip().lower()

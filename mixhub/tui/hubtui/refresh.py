@@ -6,6 +6,7 @@ import os
 import subprocess
 import time
 
+from mixhub.core.session_rows import section_index
 from mixhub.tmux import new_sessions as _new_sessions
 from mixhub.tmux import pool as _pool
 from mixhub.tmux.commands import _header_cmd, hubpool_win_name
@@ -21,21 +22,7 @@ from mixhub.tui.hubtui.sidebar import _QUERY_TOOL_TAG_RE
 class RefreshMixin:
     """Rebuilds the session list from discovery, the working set and live `hubpool` windows."""
 
-    @staticmethod
-    def _session_bucket(s: dict) -> int:
-        return (
-            0
-            if s.get("pinned")
-            else (
-                1
-                if (
-                    s.get("isLive")
-                    or s.get("inWorkingSet")
-                    or s.get("agentState") in ("working", "wait_input", "interrupted")
-                )
-                else 2
-            )
-        )
+    _session_bucket = staticmethod(section_index)
 
     def _diag_mode_label(self) -> str:
         if getattr(self, "header_only", False):

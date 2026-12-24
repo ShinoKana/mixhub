@@ -25,7 +25,7 @@ Modules (each imports only modules listed above it, plus `mixhub.core`, `mixhub.
   actions          focus / rename / send / action dispatcher             (ActionsMixin)
   lifecycle        hibernate / close / idle GC / storage slimming        (LifecycleMixin)
   sleep_blockers   what keeps a session from auto-hibernating            (SleepBlockersMixin)
-  integrations     handoff / rules / channels / doctor     (IntegrationsMixin)
+  integrations     handoff / channels                      (IntegrationsMixin)
 
 The Web daemon runs as `python -m mixhub.web`; the root `server.py` of a source checkout is a compatibility shim.
 """

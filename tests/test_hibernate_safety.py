@@ -60,11 +60,6 @@ class HibernateSafetyTest(th.HubTest):
         kill.assert_not_called()
         self.assertTrue(self.no_state())
 
-    def test_bulk_hibernate_refuses_waiting_session_with_subagent(self):
-        self.busy()
-        results = self.hub.hibernate_idle({"dry_run": True})["results"]
-        self.assertTrue(all(r["ok"] is False for r in results), results)
-
     def real_window_hibernate(self, run_fn, **patches):
         """Call hibernate() the way the real hub does (tmux window handling on), with tmux faked by `run_fn`."""
         self.live_claude(**self.RESIDENT)

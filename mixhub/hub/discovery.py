@@ -61,6 +61,23 @@ def settle_parked_status(value: dict, jobs_dir: str) -> dict:
     return value
 
 
+_BRIDGE_ID_RE = re.compile(r"session_[A-Za-z0-9]+")
+
+
+def apply_pid_state(s: dict, info: dict) -> None:
+    """Copy what a live Claude process says about itself (`~/.claude/sessions/<pid>.json`) onto its session."""
+    lock_ts = max(float(info.get("_mtime") or 0), stamp(info.get("updatedAt")), stamp(info.get("startedAt")))
+    s["lockMtime"] = lock_ts
+    if info.get("version"):
+        s["cliVersion"] = str(info["version"])
+    if lock_ts > 0 and not s.get("updatedAt"):
+        s["updatedAt"] = lock_ts
+    # Set while the session is connected to Remote Control: its address on claude.ai/code
+    bridge = info.get("bridgeSessionId")
+    if isinstance(bridge, str) and _BRIDGE_ID_RE.fullmatch(bridge):
+        s["bridgeSessionId"] = bridge
+
+
 class DiscoveryMixin:
     """Discover sessions from every provider store and merge them with live processes and hub state."""
 
@@ -883,12 +900,7 @@ class DiscoveryMixin:
                 if info.get("_parkedDone"):
                     s["parkedDone"] = True
                 if tool == "claude" and info:
-                    lock_ts = max(float(info.get("_mtime") or 0), stamp(info.get("updatedAt")), stamp(info.get("startedAt")))
-                    s["lockMtime"] = lock_ts
-                    if info.get("version"):
-                        s["cliVersion"] = str(info["version"])
-                    if lock_ts > 0 and not s.get("updatedAt"):
-                        s["updatedAt"] = lock_ts
+                    apply_pid_state(s, info)
                 elif tool in active_locks and sid in active_locks[tool]:
                     s["lockMtime"] = active_locks[tool][sid]
                     if not s.get("hasRowTimestamp"):
@@ -981,12 +993,7 @@ class DiscoveryMixin:
                         if s.get("consultant") or s.get("automated") or s.get("parentId") or is_temp_session(s):
                             continue
                         s["isLive"] = True
-                        lock_ts = max(float(info.get("_mtime") or 0), stamp(info.get("updatedAt")), stamp(info.get("startedAt")))
-                        s["lockMtime"] = lock_ts
-                        if info.get("version"):
-                            s["cliVersion"] = str(info["version"])
-                        if lock_ts > 0 and not s.get("updatedAt"):
-                            s["updatedAt"] = lock_ts
+                        apply_pid_state(s, info)
                         if not any(pr.get("pid") == pid for pr in s["processes"]):
                             res_flag = bool(str(info.get("tmux") or "").startswith("pool:"))
                             proc = {"pid": pid, "ppid": 0, "tty": "??", "rss_mb": 0.0, "etime": "00:00",

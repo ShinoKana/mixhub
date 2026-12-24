@@ -54,8 +54,8 @@ class LifecycleMixin:
             return None
 
     def hibernate_refusal(self, session, processes, proc_table=None):
-        """The one pre-flight check for every sleep path (auto, single web, bulk web): `None` if the session may be
-        put to sleep, else a reason. Same rules as auto-sleep: MixHub's own windows only, a readable process table,
+        """The one pre-flight check for every sleep path (auto-sleep, or one session by hand): `None` if the session may
+        be put to sleep, else a reason. Same rules as auto-sleep: MixHub's own windows only, a readable process table,
         and no `sleep_blockers` (working/waiting, subagents, open tool calls, background tasks, user processes)."""
         if not processes or not all(p.get("resident") for p in processes):
             return "not_mixhub_window"
@@ -276,19 +276,3 @@ class LifecycleMixin:
                 except Exception:
                     continue
         return results
-
-    def hibernate_idle(self, body):
-        dry = body.get("dry_run", False)
-        if not isinstance(dry, bool):
-            raise ValueError("dry_run must be boolean")
-        candidates = [(s["tool"], s["id"], p["pid"]) for s in self.discover(True).values()
-                      for p in s["processes"] if p.get("status") == "idle" and p.get("resident")]
-        results = []
-        for tool, sid, pid in candidates:
-            # Revalidate session/PID/status immediately before signaling each process.
-            session = self.get(tool, sid, force=True)
-            if any(p["pid"] == pid and p.get("status") == "idle" and p.get("resident") for p in session["processes"]):
-                # `action` runs the shared pre-flight check; a refusal comes back as `ok: False` with a reason.
-                results.append({"tool": tool, "id": sid, **self.action(tool, sid, "hibernate", {"dry_run": dry, "pid": pid})})
-        return {"ok": True, "dry_run": dry, "results": results}
-

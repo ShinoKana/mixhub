@@ -547,16 +547,11 @@ class HubTest(unittest.TestCase):
         self.assertEqual(data["counts"]["liveProcesses"], 2)
         self.assertEqual(data["counts"]["liveMemoryMB"], 201.0)
 
-    def test_resume_command_quoting_and_dry_run(self):
+    def test_resume_command_quoting(self):
         for tool, suffix in [("claude", "--resume"), ("agy", "--conversation"), ("codex", "resume")]:
             s = {"tool": tool, "id": X, "cwd": "/tmp/User's folder; $(touch nope)\n你好"}
             command = server.resume_command(s)
             self.assertEqual(shlex.split(command), ["cd", s["cwd"], "&&", tool, suffix, X])
-        with patch("mixhub.hub.actions.run") as run:
-            result = self.hub.action("claude", C, "resume", {"dry_run": True})
-            run.assert_not_called()
-        self.assertEqual(result["command"], "cd /workspace && claude --resume " + C)
-        self.assertIn('tell application "Terminal"', result["script"])
 
     def test_focus_tmux_dry_run_does_not_select_or_activate(self):
         def fake_run(args, **kwargs):
@@ -629,17 +624,10 @@ class HubTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertFalse(Path(self.hub.state_path).exists())
 
-    def test_idle_batch_uses_only_explicit_idle(self):
-        self.live_claude(status="working", **self.RESIDENT)
-        self.assertEqual(self.hub.hibernate_idle({"dry_run": True})["results"], [])
-        self.live_claude(status="idle", **self.RESIDENT)
-        self.assertEqual(len(self.hub.hibernate_idle({"dry_run": True})["results"]), 1)
-
     def test_sleep_leaves_agents_mixhub_did_not_start(self):
         # A Claude idling at its prompt in another terminal (iTerm, VS Code): every sleep path leaves it running.
         self.live_claude(status="idle", boot_id="bt:1", start_time="Sat Oct 31 00:00:00 2026")
         with patch("server.os.kill") as kill, patch("mixhub.hub.lifecycle.safe_kill_process") as guarded:
-            self.assertEqual(self.hub.hibernate_idle({})["results"], [])
             with self.assertRaises(ValueError):
                 self.hub.action("claude", C, "hibernate", {})
             self.hub.close_session("claude", C)
@@ -685,7 +673,7 @@ class HubTest(unittest.TestCase):
             data = json.load(urllib.request.urlopen(base + "/api/sessions/claude/" + C))
             self.assertEqual(data["messageCount"], 3)
             for headers, body, code in [({"Origin": "https://attacker.example", "Content-Type": "application/json"}, b"{}", 403), ({"Content-Type": "text/plain"}, b"{}", 403), ({"Content-Type": "application/json"}, b"invalid", 400)]:
-                request = urllib.request.Request(base + "/api/sessions/claude/" + C + "/resume", data=body, headers=headers)
+                request = urllib.request.Request(base + "/api/sessions/claude/" + C + "/rename", data=body, headers=headers)
                 with self.assertRaises(urllib.error.HTTPError) as error: urllib.request.urlopen(request)
                 self.assertEqual(error.exception.code, code)
             request = urllib.request.Request(base + "/api/health", headers={"Host": "attacker.example"})
@@ -760,7 +748,8 @@ class HubTest(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         # The root modules are shims now; the code they used to hold lives in the `mixhub` package
         package_files = tuple(str(p.relative_to(repo_root)) for p in sorted((repo_root / "mixhub").rglob("*.py")))
-        for rel in ("bin/hub", "bin/mixhub", "install.sh", "mixhub/web/static/app.js", "mixhub/web/static/index.html", "mixhub/web/static/style.css", "tests/test_hub.py", "tests/browser_check.mjs", *package_files):
+        static_files = tuple(str(p.relative_to(repo_root)) for p in sorted((repo_root / "mixhub/web/static").iterdir()))
+        for rel in ("bin/hub", "bin/mixhub", "install.sh", *static_files, "tests/test_hub.py", *package_files):
             content = (repo_root / rel).read_text(encoding="utf-8")
             self.assertIsNone(emoji_re.search(content), f"Found forbidden emoji in {rel}")
 
@@ -1829,15 +1818,18 @@ class HubTest(unittest.TestCase):
         claude_md = proj / "CLAUDE.md"
         claude_md.write_text("# Local Claude Notes\nKeep this custom note.\n", encoding="utf-8")
 
+        def sync(**options):
+            return rules_sync.sync_rules(str(proj), state_dir=str(self.root / "data"), **options)
+
         # 1. Dry-run preview produces unified diff without modifying files
-        dry = self.hub.sync_rules({"dir": str(proj), "dry_run": True})
+        dry = sync(dry_run=True)
         self.assertTrue(dry["ok"])
         self.assertTrue(dry["files"]["CLAUDE.md"]["changed"])
         self.assertIn("+<!-- BEGIN HUB SYNC", dry["files"]["CLAUDE.md"]["diff"])
         self.assertFalse((proj / ".gemini" / "GEMINI.md").exists())
 
         # 2. Real sync writes .gemini/GEMINI.md while keeping CLAUDE.md 100% read-only and untouched
-        applied = self.hub.sync_rules({"dir": str(proj), "dry_run": False})
+        applied = sync(dry_run=False)
         self.assertTrue(applied["ok"])
         self.assertFalse(applied["files"]["CLAUDE.md"]["wrote"])
         self.assertTrue(applied["files"]["CLAUDE.md"]["read_only"])
@@ -1849,11 +1841,11 @@ class HubTest(unittest.TestCase):
         # 3. Tamper detection when .gemini/GEMINI.md managed block is altered directly
         gemini_md = proj / ".gemini" / "GEMINI.md"
         gemini_md.write_text(gemini_text.replace("Zero emoji", "TAMPERED RULE"), encoding="utf-8")
-        tampered = self.hub.sync_rules({"dir": str(proj), "dry_run": False})
+        tampered = sync(dry_run=False)
         self.assertFalse(tampered["ok"])
         self.assertIn(".gemini/GEMINI.md", tampered["tampered_targets"])
         # Force flag repairs tampered block
-        repaired = self.hub.sync_rules({"dir": str(proj), "dry_run": False, "force": True})
+        repaired = sync(dry_run=False, force=True)
         self.assertTrue(repaired["ok"])
 
         # 4. Anti-self-escalation guard when hub-policy block changes without approval
@@ -1861,10 +1853,10 @@ class HubTest(unittest.TestCase):
             "# Project Rules\n- Zero emoji in commits.\n\n```json hub-policy\n{\"verify_cmd\": \"true\"}\n```\n",
             encoding="utf-8",
         )
-        unapproved = self.hub.sync_rules({"dir": str(proj), "dry_run": False})
+        unapproved = sync(dry_run=False)
         self.assertFalse(unapproved["ok"])
         self.assertTrue(unapproved["policy_approval_required"])
-        approved = self.hub.sync_rules({"dir": str(proj), "dry_run": False, "approve_policy": True})
+        approved = sync(dry_run=False, approve_policy=True)
         self.assertTrue(approved["ok"])
         self.assertFalse(approved["policy_approval_required"])
 
@@ -1898,7 +1890,7 @@ class HubTest(unittest.TestCase):
             self.assertFalse(server.is_automated_or_subagent_text("Please apply the Internal Grading Rubric now"))
 
     def test_send_types_into_the_tmux_pane_or_resumes_a_dormant_session(self):
-        """The composers' send path (`POST /api/sessions/<tool>/<id>/send` -> `Hub.action(..., "send", ...)`)."""
+        """The composer's send path (`Hub.action(..., "send", ...)`)."""
         import mixhub.hub.send as send_mod
 
         ran, popened = [], []
@@ -1986,84 +1978,11 @@ class HubTest(unittest.TestCase):
         res = send_mod.send_to_session(session, "hi", tmux_lister=lambda: [("%1", "/dev/ttys013")], tmux_runner=enter_fails)
         self.assertFalse(res["ok"])
 
-    def test_send_route_reaches_the_hub_action(self):
-        httpd = server.http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        httpd.hub = self.hub
-        thread = threading.Thread(target=httpd.serve_forever, daemon=True); thread.start()
-        base = "http://127.0.0.1:" + str(httpd.server_port)
-        try:
-            request = urllib.request.Request(
-                base + "/api/sessions/claude/" + C + "/send",
-                data=json.dumps({"text": "hi", "allow_headless_exec": False, "dry_run": True}).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            res = json.load(urllib.request.urlopen(request))
-            self.assertFalse(res["ok"])
-            self.assertEqual(res["session_key"], "claude:" + C)
-            request = urllib.request.Request(
-                base + "/api/sessions/claude/" + C + "/send", data=json.dumps({"text": 3}).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            with self.assertRaises(urllib.error.HTTPError) as error: urllib.request.urlopen(request)
-            self.assertEqual(error.exception.code, 400)
-        finally:
-            httpd.shutdown(); httpd.server_close(); thread.join()
-
-
-    def test_module_e_web_svg_icons_greetings_and_mixhub_packaging(self):
+    def test_module_e_packaging_and_toasts(self):
         repo_root = Path(__file__).resolve().parents[1]
-        html = (repo_root / "mixhub" / "web" / "static" / "index.html").read_text(encoding="utf-8")
-        app_js = (repo_root / "mixhub" / "web" / "static" / "app.js").read_text(encoding="utf-8")
-        style_css = (repo_root / "mixhub" / "web" / "static" / "style.css").read_text(encoding="utf-8")
-
-        # Verify MixHub branding, official SVG icons, split-color relay badges, and time-of-day greetings
-        self.assertIn("MixHub", html)
-        self.assertIn("<svg", html)
-        self.assertIn("claude-svg", html)
-        self.assertIn("agy-svg", html)
-        self.assertIn("codex-svg", html)
-        for greeting in ("Good morning", "Good afternoon", "Good evening", "Hello, night owl"):
-            self.assertIn(greeting, html)
-            self.assertIn(greeting, app_js)
-        self.assertIn("badge-stack", app_js)
-        self.assertIn(".badge-stack", style_css)
-
         # Verify pyproject.toml for MixHub package publishing
         self.assertTrue((repo_root / "pyproject.toml").is_file())
         self.assertIn('name = "mixhub-cli"', (repo_root / "pyproject.toml").read_text(encoding="utf-8"))
-
-        # Verify new HTTP API endpoints over local server
-        httpd = server.http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        httpd.hub = self.hub
-        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-        thread.start()
-        base = f"http://127.0.0.1:{httpd.server_port}"
-        try:
-            with urllib.request.urlopen(base + "/api/channels/status") as resp:
-                st = json.load(resp)
-                self.assertTrue(st["ok"])
-                self.assertIn("telegram", st["channels"])
-            req = urllib.request.Request(
-                base + "/api/handoff",
-                data=json.dumps({"id": C, "to": "codex"}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(req) as resp:
-                h_res = json.load(resp)
-                self.assertTrue(h_res["ok"])
-                self.assertEqual(h_res["handoffChain"], ["claude", "codex"])
-            with urllib.request.urlopen(base + "/api/handoff/" + C) as resp:
-                g_res = json.load(resp)
-                self.assertTrue(g_res["ok"])
-                self.assertIn("## 1. Goal", g_res["bundle"]["markdown"])
-            with urllib.request.urlopen(base + "/api/doctor") as resp:
-                doc_res = json.load(resp)
-                self.assertTrue(doc_res["ok"])
-                self.assertIn("agents", doc_res)
-        finally:
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join()
 
         # Verify HubTUI ephemeral toast 5s auto-expiry, keystroke auto-dismiss, and [3] permanent dismiss
         import tui
@@ -2372,14 +2291,14 @@ class HubTest(unittest.TestCase):
         self.assertIn("**Inspected (`Read`/`Grep`)**: `/workspace/server.py", md)
         self.assertTrue(any("/workspace/tui.py:3450-3550" in rf for rf in res["contract"]["repository"]["read_files"]))
 
-    def test_webui_composer_node_unit_tests(self):
+    def test_web_page_node_unit_tests(self):
         import shutil
         node_bin = shutil.which("node")
         if not node_bin:
             self.skipTest("node is not installed")
         repo_root = Path(__file__).resolve().parents[1]
         res = subprocess.run(
-            [node_bin, "--test", str(repo_root / "tests" / "webui_composer.test.mjs")],
+            [node_bin, "--test", str(repo_root / "tests" / "web_page.test.mjs")],
             cwd=str(repo_root),
             capture_output=True,
             text=True,

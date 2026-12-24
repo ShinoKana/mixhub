@@ -6,6 +6,7 @@ import os
 import re
 import threading
 
+from mixhub.core.session_rows import is_deepseek
 from mixhub.tui.hubtui.peers_view import PeerViewMixin
 from mixhub.tui.web import _ensure_web_and_open, web_archive_url
 
@@ -21,15 +22,7 @@ def _recent_first(pair: tuple[int, dict]) -> tuple[float, int]:
 class SidebarListMixin(PeerViewMixin):
     """Which sessions the sidebar lists, in what rows, and which one is selected."""
 
-    @staticmethod
-    def _is_deepseek_session(s: dict) -> bool:
-        """DeepSeek-backed session (`deepseek` tool, or CC·DS / CX·DS borrowed-brain metadata)."""
-        return (
-            s.get("tool") == "deepseek"
-            or str(s.get("provider") or "").lower() == "deepseek"
-            or "deepseek" in str(s.get("model") or "").lower()
-            or "ds" in str(s.get("backendLabel") or "").lower()
-        )
+    _is_deepseek_session = staticmethod(is_deepseek)
 
     def _matches_provider_filter(self, s: dict) -> bool:
         pf = self.provider_filter

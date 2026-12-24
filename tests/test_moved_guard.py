@@ -159,19 +159,6 @@ class MovedGuardTest(unittest.TestCase):
         self.assertEqual(res["movedTo"], "Remote")
         d.activate.assert_not_called()
 
-    def test_web_resume_refuses_a_moved_session(self):
-        from mixhub.hub.hub import Hub
-        M.mark_moved(SID, "Remote", state=self.state)
-        hub = Hub.__new__(Hub)
-        with patch.object(Hub, "get", return_value={"id": SID, "tool": "claude", "cwd": "/", "isLive": False,
-                                                       "processes": []}), \
-                patch("mixhub.hub.actions.run") as run:
-            with self.assertRaises(ValueError) as cm:
-                hub.action("claude", SID, "resume", {})
-        self.assertIn("Remote", str(cm.exception))
-        run.assert_not_called()
-
-
     def test_renaming_a_moved_session_never_writes_into_its_locked_transcript(self):
         # Fable review 12-19: the rename appended to the locked copy, which then looked "continued here".
         from mixhub.hub.hub import Hub

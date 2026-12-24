@@ -27,7 +27,7 @@ from mixhub.core.paths import ROOT, ensure_state_root  # noqa: F401  (`ROOT`: th
 USAGE = """Usage: mixhub [command]
 
   mixhub                 open the workspace (tmux), or reattach to it
-  mixhub web             open the web workbench (starts the local daemon)
+  mixhub web             open the web page (starts the local daemon)
   mixhub start|stop|status
                          control the web daemon without opening a browser
   mixhub doctor [--hidden]
@@ -79,7 +79,7 @@ def main():
         return 0
     if sys.platform == "win32":
         raise RuntimeError("MixHub doesn't run on native Windows. Install WSL (`wsl --install`) and run MixHub "
-                           "inside it; the web workbench then opens in your Windows browser.")
+                           "inside it; the web page then opens in your Windows browser.")
     command = args[0] if args else ("workspace" if (sys.stdin.isatty() and sys.stdout.isatty() and env("NO_OPEN") != "1") else "open")
 
     if command == "agy":

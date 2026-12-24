@@ -7,48 +7,22 @@ import os
 import subprocess
 import time
 
+from mixhub.core.session_rows import agent_state, is_unread, read_seen_state, session_key
 from mixhub.tmux import outer as _outer
 from mixhub.tmux.outer import _is_outer_client_focused, current_outer_session_name, emit_outer_terminal_bell
 from mixhub.tui.settings import IS_MAC
-
-# `seen.json` schema: v3 resets the unread baseline to the launch time (unread state cleanup)
-_SEEN_SCHEMA_VERSION = 3
 
 
 class AttentionMixin:
     """Unread tracking, published attention for the outer window title, the completion bell, and ephemeral toasts."""
 
     def _load_seen_state(self) -> dict:
-        now = time.time()
-        default = {"schema": _SEEN_SCHEMA_VERSION, "bootstrapAt": now, "seen": {}, "attn": {}}
-        try:
-            if os.path.exists(self.seen_path):
-                with open(self.seen_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, dict):
-                    raw_boot = float(data.get("bootstrapAt", now))
-                    schema = int(data.get("schema") or 1)
-                    if schema < _SEEN_SCHEMA_VERSION:
-                        # Migration cleanup: everything that happened before this launch counts as already read
-                        boot = now
-                    else:
-                        boot = min(raw_boot, now)
-                    state = {
-                        "schema": _SEEN_SCHEMA_VERSION,
-                        "bootstrapAt": boot,
-                        "seen": dict(data.get("seen") or {}),
-                        "attn": dict(data.get("attn") or {}),
-                    }
-                    if self._owns_seen_attn and (schema < _SEEN_SCHEMA_VERSION or boot != raw_boot):
-                        self._write_seen_file(state)
-                    else:
-                        self._seen_mtime_ns = self._seen_file_mtime_ns()
-                    return state
-        except (OSError, ValueError, TypeError):
-            pass
-        if self._owns_seen_attn:
-            self._write_seen_file(default)
-        return default
+        state, current = read_seen_state(self.seen_path)
+        if self._owns_seen_attn and not current:
+            self._write_seen_file(state)
+        else:
+            self._seen_mtime_ns = self._seen_file_mtime_ns()
+        return state
 
     def _seen_file_mtime_ns(self) -> int:
         try:
@@ -133,52 +107,13 @@ class AttentionMixin:
                     pass
         self._publish_attention()
 
-    @staticmethod
-    def _session_key(s: dict) -> str:
-        return f"{s.get('tool', '')}:{s.get('id', '')}"
+    _session_key = staticmethod(session_key)
 
     def is_session_unread(self, s: dict) -> bool:
-        """
-        Return True if session `s` has new completed output (`wait_input` or `done_idle` or `interrupted` or `dormant`)
-        newer than both `bootstrapAt` (launch baseline) and the user's last `seenAt` timestamp for `s`.
-        Sessions currently `working` do not show an unread dot (their glyph already indicates work).
-        """
-        if not s or str(s.get("id", "")).startswith("new-") or s.get("synthetic"):
+        """`session_rows.is_unread`, except that the session open in the preview is being read right now."""
+        if s and 0 <= self.selected_idx < len(self.sessions) and self.sessions[self.selected_idx].get("id") == s.get("id"):
             return False
-        # The session currently open in the preview is being read right now: never unread.
-        if 0 <= self.selected_idx < len(self.sessions) and self.sessions[self.selected_idx].get("id") == s.get("id"):
-            return False
-        state = s.get("agentState") or ("working" if s.get("isLive") else "dormant")
-        if state == "working":
-            return False
-        if (s.get("hasAssistantReply") is False or s.get("tailStatus") == "ball_in_model") and (
-            state not in ("wait_input", "wait") and not s.get("interrupted") and not s.get("failed")
-        ):
-            return False
-        # Unpinned dormant sessions in `Recent` never show unread (only explicit dormant markers suppress,
-        # so minimal mock dicts `{id, tool, updatedAt}` keep the attention/seen semantics).
-        if (
-            (
-                s.get("group") == "dormant"
-                or (s.get("inWorkingSet") is False and not s.get("isLive") and state == "dormant")
-            )
-            and not s.get("pinned")
-            and s.get("id") != "row"
-        ):
-            return False
-        key = self._session_key(s)
-        raw_attn = s.get("attentionAt")
-        base_ts = float(raw_attn) if raw_attn is not None else float(s.get("updatedAt") or 0.0)
-        attn_at = max(base_ts, float(self._seen_state["attn"].get(key, 0.0)))
-        seen_at = float(self._seen_state["seen"].get(key, 0.0))
-        if s.get("_peer"):  # what was read here before the session moved stays read
-            seen_at = max(seen_at, float(self._seen_state["seen"].get(f"{s['_peer']['tool']}:{s['_peer']['id']}", 0.0)))
-        baseline = max(
-            float(self._seen_state.get("bootstrapAt", 0.0)),
-            seen_at,
-            float(s.get("lastUserAt") or 0.0),
-        )
-        return attn_at > baseline + 0.5
+        return is_unread(s, self._seen_state)
 
     is_unread = is_session_unread
 
@@ -186,7 +121,7 @@ class AttentionMixin:
         if not s:
             return
         key = self._session_key(s)
-        state = s.get("agentState") or ("working" if s.get("isLive") else "dormant")
+        state = agent_state(s)
         raw_attn = s.get("attentionAt")
         updated_at = max(float(s.get("updatedAt") or 0.0), float(raw_attn or 0.0))
         attn_at = float(self._seen_state["attn"].get(key, 0.0))

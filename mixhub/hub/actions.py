@@ -8,11 +8,11 @@ import subprocess
 import sys
 
 from mixhub.hub.schema import codex_state_db_candidates, PROVIDER_SCHEMA_ADAPTERS
-from mixhub.hub.shell import apple_string, focus_script, resume_command, run
+from mixhub.hub.shell import focus_script, run
 
 
 class ActionsMixin:
-    """Focus / rename / resume and the action dispatcher."""
+    """Focus / rename / send and the action dispatcher."""
 
     def focus(self, process, dry):
         tty, pane, client = process["tty"], None, None
@@ -132,7 +132,7 @@ class ActionsMixin:
         s = self.get(tool, sid, force=action in ("hibernate", "focus", "close"))
         if action == "close":
             return self.close_session(tool, sid, dry_run=dry)
-        if action in ("rename", "pin", "metadata"):
+        if action in ("rename", "pin"):
             updates = {}
             if "title" in body:
                 if not isinstance(body["title"], str) or len(body["title"]) > 200:
@@ -162,23 +162,6 @@ class ActionsMixin:
                     if not _moved_elsewhere(s):  # a moved session's files here are locked: the title stays MixHub's
                         self._sync_native_rename(s, updates["title"])
             return {"ok": True, "dry_run": dry, **updates}
-        if action == "resume":
-            from mixhub.tmux.pool import _moved_elsewhere
-            moved = _moved_elsewhere(s)
-            if moved:
-                raise ValueError("This session moved to %s; open it there, or bring it back first"
-                                 % (moved.get("to") or "the other machine"))
-            cmd = resume_command(s)
-            script = 'tell application "Terminal"\ndo script ' + apple_string(cmd) + '\nactivate\nend tell'
-            if not dry:
-                if s["isLive"] and s.get("processes"):
-                    raise ValueError("Session is already live; use focus")
-                if sys.platform != "darwin":
-                    raise ValueError("Opening a session in a new window needs Terminal.app (macOS). Run it in a "
-                                     "terminal yourself: " + cmd)
-                run(["osascript", "-e", script])
-                self.scanned = 0
-            return {"ok": True, "dry_run": dry, "command": cmd, "script": script}
         if action in ("focus", "hibernate"):
             processes = s["processes"]
             if body.get("pid") is not None:
@@ -203,8 +186,6 @@ class ActionsMixin:
             return self.hibernate(s, processes, dry, keep_working_set=bool(body.get("keep_working_set", False)))
         if action == "move_to_recent":
             return self.close_session(tool, sid, dry_run=dry)
-        if action == "handoff":
-            return self.handoff({**body, "id": sid, "from_tool": tool})
         if action == "send":
             return self.send(s, body, dry_run=dry)
         raise KeyError("Unknown action")
