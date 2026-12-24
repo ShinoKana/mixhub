@@ -82,8 +82,11 @@ class PeersTuiTest(unittest.TestCase):
         old = lambda i, ago: {**self.local_row(), "id": i, "title": i, "isLive": False, "agentState": "dormant", "updatedAt": now - ago}
         app.sessions[0:0] = [self.local_row(), old("newer", 3600), old("older", 9000)]
         rows = app._sidebar_display_rows()
-        self.assertEqual([r["label"] if r["kind"] == "header" else r["session"]["title"] for r in rows],
-                         ["Pinned", "Pinned there", "Active", "Local one", "Remote work", "Recent", "newer", "Old there", "older"])
+        self.assertEqual(["" if r["kind"] == "spacer" else r["label"] if r["kind"] == "header" else r["session"]["title"] for r in rows],
+                         ["Pinned", "Pinned there", "", "Active", "Local one", "Remote work", "", "Recent", "newer", "Old there", "older"])
+        before = (app.selected_idx, set(app._collapsed_sections))
+        app._handle_mouse(parsed_event=(0, 8, app._list_bounds(30)[0] + 2, False))  # a click on the blank line does nothing
+        self.assertEqual((app.selected_idx, set(app._collapsed_sections)), before)
         self.assertEqual([r["count"] for r in rows if r["kind"] == "header"], [1, 2, 3])
         self.assertTrue(all(app.sessions[r["idx"]] is r["session"] for r in rows if r["kind"] == "session"))
         texts = self.drawn_texts(app)
@@ -160,6 +163,24 @@ class PeersTuiTest(unittest.TestCase):
         app.selected_idx = -1  # looking at something else (the row being read right now is never unread)
         self.assertTrue(app.is_session_unread(row))
         app._mark_session_seen(row)
+        self.assertFalse(app.is_session_unread(row))
+
+    def test_a_session_moved_here_is_one_row_not_also_its_locked_copy_on_the_peer(self):
+        app = self.make(sessions=[raw("moved-here-1", title="Moved here", movedAway=True), raw()])
+        app.sessions.insert(0, {**self.local_row(), "id": "moved-here-1", "title": "Moved here"})
+        rows = [r["session"] for r in app._sidebar_display_rows() if r["kind"] == "session"]
+        self.assertEqual([bool(s.get("_peer")) for s in rows if s["title"] == "Moved here"], [False])
+        self.assertIn("Remote work", [s["title"] for s in rows])
+
+    def test_what_was_read_here_before_a_move_stays_read(self):
+        now = time.time()
+        app = self.make(sessions=[raw(isLive=True, agentState="done_idle", updatedAt=now, attentionAt=now, lastUserAt=now - 40,
+                                      hasAssistantReply=True)])
+        app._seen_state = {"bootstrapAt": now - 100, "seen": {}, "attn": {}}
+        app.selected_idx = -1
+        row = next(s for s in app.sessions if s.get("_peer"))
+        self.assertTrue(app.is_session_unread(row))
+        app._seen_state["seen"][f"{row['_peer']['tool']}:{row['_peer']['id']}"] = now + 1
         self.assertFalse(app.is_session_unread(row))
 
     def test_peer_row_keeps_the_fields_unread_needs_and_none_when_the_peer_is_older(self):

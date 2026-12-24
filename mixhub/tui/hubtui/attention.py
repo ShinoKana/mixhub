@@ -171,6 +171,8 @@ class AttentionMixin:
         base_ts = float(raw_attn) if raw_attn is not None else float(s.get("updatedAt") or 0.0)
         attn_at = max(base_ts, float(self._seen_state["attn"].get(key, 0.0)))
         seen_at = float(self._seen_state["seen"].get(key, 0.0))
+        if s.get("_peer"):  # what was read here before the session moved stays read
+            seen_at = max(seen_at, float(self._seen_state["seen"].get(f"{s['_peer']['tool']}:{s['_peer']['id']}", 0.0)))
         baseline = max(
             float(self._seen_state.get("bootstrapAt", 0.0)),
             seen_at,

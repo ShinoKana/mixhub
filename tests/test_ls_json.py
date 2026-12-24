@@ -43,6 +43,15 @@ def test_ls_live_filter(capsys):
     assert [s["tool"] for s in out["sessions"]] == ["claude"]
 
 
+def test_ls_says_which_copy_a_move_left_behind(capsys):
+    hub = mock.MagicMock()
+    hub.listing.side_effect = _fake_listing
+    with mock.patch.object(ls_mod, "_hub", return_value=hub), \
+         mock.patch("mixhub.move.session_move.moved_to", return_value={"to": "Remote"}):
+        ls_mod.main(["--json"])
+    assert [s.get("movedAway") for s in json.loads(capsys.readouterr().out)["sessions"]] == [True, None]
+
+
 def test_ls_json_carries_what_the_other_machine_needs_for_unread_and_bells(capsys):
     hub = mock.MagicMock()
     hub.listing.return_value = {"sessions": [

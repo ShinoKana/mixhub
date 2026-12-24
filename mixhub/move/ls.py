@@ -46,6 +46,7 @@ def _rss_mib(s: dict):
 
 
 def snapshot(live_only: bool = False) -> dict:
+    from mixhub.move.session_move import moved_to
     res = _hub().listing({})
     rows = []
     for s in res["sessions"]:
@@ -58,6 +59,8 @@ def snapshot(live_only: bool = False) -> dict:
         rss = _rss_mib(s)
         if rss is not None:
             row["rssMiB"] = rss
+        if s.get("tool") == "claude" and moved_to(s["id"]):
+            row["movedAway"] = True  # the locked copy a move left behind: the machine that has the session hides it
         rows.append(row)
     return {"format": FORMAT, "host": res.get("host"), "hostname": res.get("hostname"), "sessions": rows}
 

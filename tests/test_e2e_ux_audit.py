@@ -3993,7 +3993,7 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
             app.list_scroll = rec_hdr_idx
             app._handle_mouse(parsed_event=(0, 4, list_top, False))
             drows_collapsed = app._sidebar_display_rows()
-            self.assertEqual(len(drows_collapsed), 9)  # 3 headers + 1 pinned + 5 active
+            self.assertEqual(len(drows_collapsed), 11)  # 3 headers + 2 blank lines between them + 1 pinned + 5 active
             self.assertLessEqual(app.list_scroll, max(0, len(drows_collapsed) - list_h))
 
             # Clicking a blank row below all items when collapsed does not raise IndexError

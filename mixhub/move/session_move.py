@@ -662,9 +662,10 @@ def _changes(plan: dict) -> int:
 
 
 def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_marker: Optional[str] = None,
-         carry: Optional[list] = None) -> dict:
+         carry: Optional[list] = None, wake: bool = True) -> dict:
     """src/dst: {"name", "run"}; run(args, stdin=None, stdout=None) -> Result runs `mixhub ARGS` on that machine.
     carry: extra paths inside other git repos to carry along with the session (the cwd's repo is always carried).
+    wake=False leaves a session that wasn't running asleep on the destination too, instead of opening it there.
     Returns {ok, steps:[{step, ok, ...}], state, error?}. Stops at the first failure, saying what state things are in."""
     S, D = src["name"], dst["name"]
     steps: list = []
@@ -817,9 +818,10 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         return fail("preflight", "the folder %s does not exist on %s and is not a git repo that can be cloned there" % (cwd, D),
                     "nothing changed")
     do_carry = git and not skip_copy and not same
+    asleep = not wake and not inf.get("live") and not skip_copy
     pre = {"step": "preflight", "ok": True, "tool": "claude", "cwd": cwd, "title": inf.get("title"), "repo": repo, "willStop": bool(inf.get("live")),
            "carry": do_carry, "cloneOnDestination": git and not d_has_repo, "alreadyLiveOnDestination": d_live,
-           "opensOn": D, "warnings": (cplan or {}).get("warnings", []) + ["not carried: " + n for n in (cplan or {}).get("not_carried", [])]}
+           "opensOn": D, "staysAsleep": asleep, "warnings": (cplan or {}).get("warnings", []) + ["not carried: " + n for n in (cplan or {}).get("not_carried", [])]}
     if cplan:
         pre.update(unpushed=cplan.get("unpushed_commits"), staged=len(cplan.get("staged") or []),
                    unstaged=len(cplan.get("unstaged") or []), untracked=len(cplan.get("untracked") or []))
@@ -957,7 +959,7 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
     steps.append({"step": "handover", "ok": True})
 
     # g. open on D ---------------------------------------------------------------------------
-    res, op = call(dst, ["open", full, "--detached", "--json"])
+    res, op = (Result(0), {"ok": True, "state": "asleep"}) if asleep else call(dst, ["open", full, "--detached", "--json"])
     if res.rc != 0 or not isinstance(op, dict) or not op.get("ok"):
         if not (isinstance(op, dict) and op.get("ok") is False):
             # No answer (ssh dropped, timeout): D may be running it. Keep S locked rather than risk two copies.
@@ -978,10 +980,11 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         else:
             state = unlock_source(state)
         return fail("open", "could not open it on %s: %s" % (D, _why(res, op)), state)
-    steps.append({"step": "open", "ok": True, "state": op.get("state"), "window": op.get("window")})
+    if not asleep:
+        steps.append({"step": "open", "ok": True, "state": op.get("state"), "window": op.get("window")})
     # h. the move is finished: S stays locked, but no longer "moving", so it can be brought back
     res, _ = call(src, [x for x in mark if x != "--moving"])
-    out.update(ok=True, state="running on %s" % D)
+    out.update(ok=True, state="%s on %s" % ("asleep" if asleep else "running", D))
     if res.rc != 0:
         out["note"] = ("running on %s; %s still marks the move as in progress, so bringing it back is refused until "
                        "you run `mixhub session mark-moved %s --to %s --move %s` on %s" % (D, S, full, D, mid, S))
@@ -1145,7 +1148,7 @@ def format_move(res: dict) -> str:
                 lines += ["  warning (%s): %s" % (x["repo"], w) for w in x.get("warnings", [])]
             if s.get("cwdNotGit") and not s.get("carryGiven"):
                 lines.append("  " + NOT_GIT_NOTE % s["cwd"])
-            lines.append("  opens on %s" % s["opensOn"])
+            lines.append("  %s on %s" % ("stays asleep" if s.get("staysAsleep") else "opens", s["opensOn"]))
         else:
             lines.append("%s %s%s" % ("ok  " if s.get("ok") else "FAIL", s["step"], ": " + s["error"] if s.get("error") else ""))
     lines.append(("done: " if res["ok"] else "stopped: ") + (res.get("state") or ""))
@@ -1274,7 +1277,7 @@ def main_move(argv, runners: Optional[Callable] = None, input_fn: Callable = inp
     if "--ask" in argv:
         return _ask(pos[0], peer, bool(to), runners, input_fn, tmux, execvp, here, there, carry)
     src, dst = (here, there) if to else (there, here)
-    res = move(pos[0], src, dst, dry_run="--dry-run" in argv, carry=carry)
+    res = move(pos[0], src, dst, dry_run="--dry-run" in argv, carry=carry, wake=False)
     if "--json" in argv:
         json.dump(res, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")

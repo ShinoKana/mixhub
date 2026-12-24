@@ -129,6 +129,23 @@ class MoveButtonTest(TP.PeersTuiTest):
         self.assertEqual([a for _, _, a in app._relay_hits[0]], ["move_to:Remote"])  # where it runs is not a button
         self.assertEqual(self.header_items(app), [])
 
+    def test_the_machine_you_sit_at_stays_left_and_the_arrow_turns(self):
+        def line(own, peers, seen_from_peer=False):
+            app = self.header_app()
+            app._own_machine, app._peers_cfg = own, [{"name": n, "ssh": n.lower()} for n in peers]
+            app._seen_from_peer = seen_from_peer
+            items = app._compute_preview_bar_state(2, 90, 0, False)["hdr"]["machines"]
+            for (x0, t, _), (x1, _, _) in zip(items, items[1:]):
+                self.assertEqual(x0 + len(t), x1)
+            return "".join(t for _, t, _ in items), [(t, a) for _, t, a in items if a != "here"]
+        # sitting at Work: its own session, then one on Remote (drawn by Remote)
+        self.assertEqual(line("Work", ["Remote"]), (" · Work ⇢ Remote", [("⇢ Remote", "move_to:Remote")]))
+        self.assertEqual(line("Remote", ["Work"], True), (" · Work ⇠ Remote", [("Work ⇠", "move_to:Work")]))
+        # sitting at Remote
+        self.assertEqual(line("Remote", ["Work"])[0], " · Remote ⇢ Work")
+        self.assertEqual(line("Work", ["Remote"], True)[0], " · Remote ⇠ Work")
+        self.assertEqual(line("Work", ["A", "Z"])[0], " · Work ⇢ A  ⇢ Z")
+
     def test_header_machine_click_opens_m_window(self):
         app = self.header_app()
         app._compute_preview_bar_state(2, 90, 0, False)
@@ -223,7 +240,9 @@ class MoveButtonTest(TP.PeersTuiTest):
         text = " | ".join(t for _, t in lines)
         self.assertIn("→ Remote", text)
         self.assertIn("Moved to Remote", text)
-        self.assertTrue(any("→ Local one" in t for t in self.drawn_texts(app)))
+        texts = self.drawn_texts(app)
+        self.assertIn("Remote", texts)  # the row names the machine, like any session that is there
+        self.assertFalse(any("→ Local one" in t for t in texts))
 
     def test_moved_marker_is_ignored_without_peers_and_for_others(self):
         app = self.make()

@@ -213,7 +213,7 @@ def with_rss(cells: dict, title: str, label: str) -> dict:
 def with_machine(cells: dict, title: str, name: str) -> dict:
     """Name the machine a peer row runs on at the right end of the title area: `title     Remote  5m`. The title area
     ends before it, so `with_rss` still works on the result. Adds `machine_x` / `machine`."""
-    name = disp_trunc(name, 6)
+    name = disp_trunc(name, 8)
     w = disp_width(name)
     cols = cells["title_cols"]
     if not name or cols < w + 8:

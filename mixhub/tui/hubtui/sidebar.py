@@ -47,14 +47,19 @@ class SidebarListMixin(PeerViewMixin):
 
     def _sidebar_pairs(self) -> list[tuple[int, dict]]:
         """`(idx, session)` of every row the sidebar lists. Sections go by state only, so a peer machine's sessions sit
-        in the same ones as local sessions (the row names its machine). A session moved away is one row, the peer's;
-        the locked copy here shows only while the peer's row is not listed."""
+        in the same ones as local sessions (the row names its machine). A moved session is one row, where it can run:
+        the locked copy here shows only while the peer's row is not listed, and the peer's locked copy of one that is
+        here now is left out."""
         query = (getattr(self, "query", "") or "").lower()
         on_peer = {(s["_peer"]["name"], s["_peer"]["id"]) for s in self.sessions if s.get("_peer")}
         kinds = getattr(self, "_moved_kind", None) or {}
+        here = {str(s.get("id")) for s in self.sessions
+                if not s.get("_peer") and s.get("tool") == "claude" and not self.moved_peer_of(s)} if on_peer else set()
         local, peer = [], []
         for i, s in enumerate(self.sessions):
             if not self._matches_provider_filter(s):
+                continue
+            if s.get("_peer") and s["_peer"].get("movedAway") and s["_peer"]["id"] in here:
                 continue
             if s.get("_peer"):  # local rows come already searched from `hub.listing()`
                 if not query or query in str(s.get("title", "")).lower() or query in str(s.get("cwd", "")).lower():
@@ -141,6 +146,8 @@ class SidebarListMixin(PeerViewMixin):
             if sec_key in ("pinned", "active"):
                 items.sort(key=_recent_first)
             is_col = sec_key in self._collapsed_sections
+            if rows and self.sidebar_only:
+                rows.append({"kind": "spacer"})  # a blank line sets the sections apart
             rows.append({"kind": "header", "key": sec_key, "label": sec_label, "count": len(items), "collapsed": is_col})
             if not is_col:
                 for idx, s in items:

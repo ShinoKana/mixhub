@@ -74,7 +74,7 @@ def _peer_session(peer: dict, raw: dict, cached: dict) -> dict:
         "_peer": {
             "name": peer["name"], "ssh": peer["ssh"], "tool": tool, "id": rid,
             "host": cached.get("host") or peer["name"], "stale": bool(cached.get("stale")),
-            "inMixHubWindow": bool(raw.get("inMixHubWindow")),
+            "inMixHubWindow": bool(raw.get("inMixHubWindow")), "movedAway": bool(raw.get("movedAway")),
         },
     }
 
@@ -399,18 +399,41 @@ class PeerViewMixin:
             self._own_machine = name
         return name
 
+    def _check_seen_from_peer(self) -> None:
+        """`--header`, on its timer: is the other machine the one looking at this window? No tmux call while nothing is
+        attached from there."""
+        if not self._peer_cfg() or getattr(self, "_isolated_state", False):
+            return
+        now = time.monotonic()
+        if now - getattr(self, "_seen_from_peer_at", -99.0) < 3.0:
+            return
+        self._seen_from_peer_at = now
+        from mixhub.move.remote_cmds import seen_from_peer
+        seen = seen_from_peer(os.environ.get("TMUX_PANE") or "")
+        if seen != getattr(self, "_seen_from_peer", False):
+            self._seen_from_peer = seen
+            self._dirty = True
+
     def header_machine_items(self, s: dict | None, x: int, x_max: int) -> list:
-        """`[(x, text, action)]` from column `x`: ` · Here ⇢ Remote`, where this session runs (part of the dim meta line)
-        and a click to move it. Names, not `Local`: the header of a session on the other machine is drawn over there and
-        seen here. Empty when the session can't move or it won't fit."""
-        specs = self.header_move_specs(s)
-        if not specs:
+        """`[(x, text, action)]` from column `x`: where this session runs (part of the dim meta line) and a click to move
+        it. The machine you sit at is always on the left, and only the arrow turns: ` · Work ⇢ Remote` for a session
+        here, ` · Work ⇠ Remote` for one on Remote (its header is drawn over there and seen here). With more machines:
+        ` · Work ⇢ A  ⇢ B`. Empty when it can't move or won't fit."""
+        moves = [(a.split(":", 1)[1], a) for _, a in self.header_move_specs(s)]
+        if not moves:
             return []
+        own = self.own_machine_name()
+        if len(moves) == 1 and getattr(self, "_seen_from_peer", False):
+            parts = [(" · ", "here"), (f"{moves[0][0]} ⇠", moves[0][1]), (f" {own}", "here")]
+        else:
+            parts = [(f" · {own} ", "here")]
+            for k, (name, act) in enumerate(moves):
+                parts += ([("  ", "here")] if k else []) + [(f"⇢ {name}", act)]
         out = []
-        for txt, act in [(f" · {self.own_machine_name()} ", "here")] + [("⇢ " + a.split(":", 1)[1], a) for _, a in specs]:
+        for txt, act in parts:
             out.append((x, txt, act))
-            x += disp_width(txt) + (0 if act == "here" else 2)
-        return out if x - 2 <= x_max else []
+            x += disp_width(txt)
+        return out if x <= x_max else []
 
     def start_move(self, sid: str, peer_name: str, direction: str) -> bool:
         """direction `to`|`from`: a pool window `m-<id12>` running `mixhub move ID --to|--from PEER --ask` here."""

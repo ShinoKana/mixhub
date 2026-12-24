@@ -316,3 +316,27 @@ def test_pool_agent_install_refuses_off_macos_before_touching_anything(tmp_path,
     assert R.main_pool_agent(["install"], run=run, home=str(tmp_path)) == 1
     assert not (tmp_path / "Library").exists()
     assert "macOS" in capsys.readouterr().err
+
+
+def test_seen_from_peer_only_through_an_attach_from_there(tmp_path, monkeypatch):
+    marker = tmp_path / "data" / "peer_view"
+    monkeypatch.setattr(R, "peer_view_marker", lambda: str(marker))
+    calls = []
+
+    def run_with(*rows):
+        def run(argv, **kw):
+            calls.append(argv)
+            return types.SimpleNamespace(returncode=0, stdout="\n".join("\t".join(r) for r in rows))
+        return run
+    here, there = ("%5", "pool", "1", "1"), ("%5", "view-ab12", "1", "1")
+    assert R.seen_from_peer("%5", run=run_with(there)) is False and calls == []  # no marker: tmux is not asked
+    r = Rec()
+    R.attach(SID, r.deps([sess()]), isatty=lambda: True, execvp=lambda f, a: None)
+    assert marker.exists()
+    assert R.seen_from_peer("%5", run=run_with(there)) is True
+    assert R.seen_from_peer("%5", run=run_with(there, here)) is False  # on screen on this machine too
+    assert R.seen_from_peer("%5", run=run_with(("%5", "pool", "0", "1"), there)) is True  # nobody attached here
+    assert R.seen_from_peer("%9", run=run_with(there, ("%9", "view-ab12", "1", "0"))) is False
+    assert R.seen_from_peer("%5", run=run_with(here)) is False and marker.exists()  # the attach may still be starting
+    os.utime(marker, (1, 1))
+    assert R.seen_from_peer("%5", run=run_with(here)) is False and not marker.exists()

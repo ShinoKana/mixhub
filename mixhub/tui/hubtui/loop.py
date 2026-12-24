@@ -434,6 +434,8 @@ class EventLoopMixin:
                     pass
             if wait_timeout > 0.0:
                 kq.control([], 4, wait_timeout)
+            if is_header:
+                self._check_seen_from_peer()
             if note_until and note_until <= time.monotonic():
                 self._ver_hint_note = None  # nothing else redraws a quiet header: drop it and redraw once
                 self._dirty = True

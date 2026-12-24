@@ -183,8 +183,47 @@ def attach_argv(window: str, view: str | None = None, pool: str = "pool") -> lis
             "set-option", "destroy-unattached", "on", ";", "select-window", "-t", f"{view}:{window}"]
 
 
+def peer_view_marker() -> str:
+    """Exists while the other machine may be looking at a window here, so headers only ask tmux when it can matter."""
+    from mixhub.core.paths import STATE_ROOT
+    return os.path.join(STATE_ROOT, "data", "peer_view")
+
+
+def seen_from_peer(pane_id: str, run=subprocess.run) -> bool:
+    """True when `pane_id` is on screen only through `mixhub attach` (a `view-…` session, which only the other machine
+    opens). Removes the marker once no such view is left."""
+    marker = peer_view_marker()
+    try:
+        age = time.time() - os.stat(marker).st_mtime
+    except OSError:
+        return False
+    try:
+        r = run(["tmux", "-L", "hubpool", "list-panes", "-a", "-F",
+                 "#{pane_id}\t#{session_name}\t#{session_attached}\t#{window_active}"],
+                capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode != 0:
+        return False
+    rows = [ln.split("\t") for ln in r.stdout.splitlines() if ln.count("\t") == 3]
+    views = [v for v in rows if v[1].startswith("view-") and v[2] != "0"]
+    if not views and age > 15:  # younger: the attach that wrote it may still be starting
+        try:
+            os.unlink(marker)
+        except OSError:
+            pass
+    showing = {v[1].startswith("view-") for v in rows if v[0] == pane_id and v[2] != "0" and v[3] == "1"}
+    return showing == {True}
+
+
 def _exec_attach(window: str, d: Deps, execvp) -> int:
     argv = attach_argv(window, pool=d.pool_session)
+    try:
+        os.makedirs(os.path.dirname(peer_view_marker()), exist_ok=True)
+        with open(peer_view_marker(), "w", encoding="utf-8"):
+            pass
+    except OSError:
+        pass
     os.environ.pop("TMUX", None)
     execvp(argv[0], argv)
     return 0

@@ -682,6 +682,15 @@ def test_destination_repo_that_runs_mixhub_is_left_alone_when_both_sides_already
             assert not res["ok"] and "runs from" in res["error"] and "sleep" not in ma.log, change
 
 
+def test_a_sleeping_session_stays_asleep_when_moved_from_the_command_line(boxes):
+    ma, mb = machines(boxes)
+    plan = run_move(ma, mb, wake=False, dry_run=True)
+    assert "stays asleep on B" in M.format_move(plan)
+    res = run_move(ma, mb, wake=False)
+    assert res["ok"] and res["state"] == "asleep on B" and "open" not in mb.log
+    assert M.moved_to(SID, state=boxes[0].state)["to"] == "B" and M.moved_to(SID, state=boxes[1].state) is None
+
+
 def test_main_move_passes_every_carry_flag(ask_env):
     ma, mb, calls, run = ask_env
     ma.git_map = {"/x/o": "/x/o", "/x/p": "/x/p"}

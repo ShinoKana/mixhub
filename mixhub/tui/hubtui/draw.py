@@ -340,6 +340,8 @@ class DrawMixin:
                     break
                 ry = list_top + i
                 row_item = drows[r_idx]
+                if row_item.get("kind") == "spacer":
+                    continue
                 if row_item.get("kind") == "header":
                     arrow = "▸" if row_item.get("collapsed") else "▾"
                     cnt_str = str(row_item.get("count", 0))
@@ -364,12 +366,12 @@ class DrawMixin:
                 is_wait = (not is_working_now) and s_state in ("wait_input", "wait")
                 is_unread = False if (is_sel or is_working_now) else self.is_session_unread(s)
                 row_layout_fn = render_sidebar_row_cells if is_legacy_single_mock else layout_sidebar_row_32
-                row_src = {**s, "title": "→ " + str(s.get("title") or "")} if self.moved_peer_of(s) else s
-                cells = row_layout_fn(row_src, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
-                if s.get("_peer"):  # same row as a local one, plus the name of its machine
-                    cells = with_machine(cells, str(s.get("title") or ""), s["_peer"]["name"])
+                machine = s["_peer"]["name"] if s.get("_peer") else self.moved_peer_of(s)
+                cells = row_layout_fn(s, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
+                if machine:  # same row as a local one, plus the name of the machine it is on
+                    cells = with_machine(cells, str(s.get("title") or ""), machine)
                 if (is_sel or is_hov) and not is_legacy_single_mock:
-                    cells = with_rss(cells, str(row_src.get("title") or ""), rss_label(s))  # memory of the row being looked at
+                    cells = with_rss(cells, str(s.get("title") or ""), rss_label(s))  # memory of the row being looked at
                 # Right-hand timestamp color priority (legacy single mock keeps amber `P_WAIT | A_BOLD`).
                 # Otherwise 5-state zero-bold Morandi palette on `age_col` via `STATE_AGE_COLOR` (NEVER `A_BOLD`):
                 # 1) wait_input: warm sand yellow 180 (P_STAT_T3, stays 180 when selected);
@@ -429,7 +431,7 @@ class DrawMixin:
                     if cells.get("rss_label"):
                         self.stdscr.addstr(ry, cells["rss_x"], cells["rss_label"], curses.color_pair(P_META))
                     if cells.get("machine"):
-                        self.stdscr.addstr(ry, cells["machine_x"], cells["machine"], curses.color_pair(P_META))
+                        self.stdscr.addstr(ry, cells["machine_x"], cells["machine"], curses.color_pair(P_META if is_sel or is_hov else P_DIM))
                     age_x = cells["age_x"]
                     is_pinned = bool(s.get("pinned"))
                     if show_row_actions:

@@ -366,6 +366,8 @@ class MouseMixin:
             r_idx = self.list_scroll + (my - list_top)
             if 0 <= r_idx < len(drows):
                 row_item = drows[r_idx]
+                if row_item.get("kind") == "spacer":
+                    return
                 if row_item.get("kind") == "header":
                     sec_key = row_item.get("key", "")
                     if sec_key in self._collapsed_sections:
