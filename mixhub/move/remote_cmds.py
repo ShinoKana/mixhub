@@ -308,7 +308,10 @@ def new_session(tool: str, cwd: str | None, d: Deps) -> dict:
         d.hooks()
     except Exception:
         pass
-    r = d.tmux(["new-window", "-d", "-t", d.pool_session + ":", "-n", wname, "-c", cwd, cmd])
+    from mixhub.tmux.home_shell import ADOPTED_OPT
+    # Marked in the same tmux command: an open sidebar closes unselected new windows that hold no conversation yet
+    r = d.tmux(["new-window", "-d", "-t", d.pool_session + ":", "-n", wname, "-c", cwd, cmd,
+                ";", "set-option", "-w", "-t", f"{d.pool_session}:{wname}", ADOPTED_OPT, f"{tool} {suffix}"])
     if getattr(r, "returncode", 0) != 0:
         return {"ok": False, "window": None, "tool": tool, "cwd": cwd, "error": (r.stderr or "tmux new-window failed").strip()}
     try:

@@ -203,16 +203,30 @@ def test_new_creates_window_with_launchpad_command(tmp_path):
     assert out["window"].startswith("w-codex-new-")
     nw = [c for c in r.calls if c[0] == "new-window"][0]
     assert "-d" in nw and out["window"] in nw and str(tmp_path) in nw
-    cmd = nw[-1]
+    cmd = nw[nw.index(";") - 1]
     assert "codex" in cmd and "--on-exit" in cmd and out["window"] in cmd
     assert r.ensured == 1
+
+
+def test_new_window_is_marked_so_an_open_sidebar_keeps_it(tmp_path):
+    """The sidebar closes unselected `new-N` windows with no conversation as abandoned; one started in the background
+    is waiting for its first message. The mark goes in the same tmux command: no moment without it."""
+    from mixhub.tmux.home_shell import ADOPTED_OPT
+    r = Rec()
+    out = R.new_session("claude", str(tmp_path), r.deps([]))
+    nw = [c for c in r.calls if c[0] == "new-window"][0]
+    assert ";" in nw
+    mark = nw[nw.index(";") + 1:]
+    assert mark[0] == "set-option" and "-w" in mark and f"pool:{out['window']}" in mark
+    assert mark[-2] == ADOPTED_OPT and mark[-1]
 
 
 def test_new_agy_uses_filter_and_bad_input(tmp_path):
     r = Rec()
     out = R.new_session("agy", str(tmp_path), r.deps([]))
     from mixhub.core.launch import AGY_FILTER_MODULE
-    assert AGY_FILTER_MODULE in [c for c in r.calls if c[0] == "new-window"][0][-1]
+    nw = [c for c in r.calls if c[0] == "new-window"][0]
+    assert AGY_FILTER_MODULE in nw[nw.index(";") - 1]
     assert R.new_session("vim", str(tmp_path), r.deps([]))["ok"] is False
     n_before = len(r.calls)
     gone = R.new_session("claude", str(tmp_path / "nope"), r.deps([]))  # a folder this machine doesn't have
