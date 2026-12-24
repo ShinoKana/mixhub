@@ -14,6 +14,7 @@ from mixhub.tmux.pool import follow_opencode_tab
 from mixhub.tmux.session_state import _record_promoted_new_session, _update_working_set_file
 from mixhub.tui import diag as _diag
 from mixhub.tui import paths as _paths
+from mixhub.tui.hubtui.peers_view import one_row_per_session
 from mixhub.tui.hubtui.sidebar import _QUERY_TOOL_TAG_RE
 
 
@@ -179,7 +180,7 @@ class RefreshMixin:
                 while pin_end < len(fresh) and fresh[pin_end].get("pinned"):
                     pin_end += 1
                 fresh[pin_end:pin_end] = to_insert
-        fresh.extend(self._peer_session_rows())
+        fresh = one_row_per_session(fresh, self._peer_session_rows())
         self._refresh_moved()
         if reorder or not self.sessions or filter_changed:
             self.sessions = fresh

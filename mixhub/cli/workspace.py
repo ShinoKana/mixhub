@@ -213,6 +213,8 @@ def run_reload():
     except Exception:
         pass
     apply_window_title_and_hooks("hub")
+    from mixhub.tmux.workspace import configure_tmux_mouse_and_copy
+    configure_tmux_mouse_and_copy("hubpool", env={k: v for k, v in os.environ.items() if k != "TMUX"})
     print(f"reloaded {len(respawned)} MixHub panes · agent sessions kept running")
     return 0
 

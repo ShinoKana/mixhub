@@ -45,6 +45,20 @@ def _age_label(seconds: float) -> str:
     return f"{round(s / 86400)}d"
 
 
+def one_row_per_session(local: list, peer: list) -> list:
+    """Both lists as one. A session whose files were copied to the other machine is in both: keep the running one,
+    else the pinned one, else the one here. Claude sessions are left alone: a move locks the copy it leaves behind, and
+    one running on both machines must be seen."""
+    rank = lambda s: (bool(s.get("isLive")), bool(s.get("pinned")))
+    here = {(s.get("tool"), s.get("id")): s for s in local if s.get("tool") != "claude"}
+    drop = set()
+    for p in peer:
+        mine = here.get((p["_peer"]["tool"], p["_peer"]["id"]))
+        if mine is not None:
+            drop.add(id(mine if rank(p) > rank(mine) else p))
+    return [s for s in [*local, *peer] if id(s) not in drop]
+
+
 def _peer_session(peer: dict, raw: dict, cached: dict) -> dict:
     tool = str(raw.get("tool") or "claude")
     rid = str(raw.get("id") or "")
@@ -268,9 +282,10 @@ class PeerViewMixin:
         peer = {"name": meta["name"], "ssh": meta["ssh"]}
         wname = peer_window_name(meta["name"], meta["tool"], meta["id"])
         argv = _peers.ssh_argv(peer, _peers.remote(f"mixhub attach {shlex.quote(meta['id'])}"), tty=True)
-        return self._open_peer_window(wname, argv, f"{meta['name']}: {s.get('title', '')}", meta["name"])
+        return self._open_peer_window(wname, argv, f"{meta['name']}: {s.get('title', '')}", meta["name"], reconnect=True)
 
-    def _open_peer_window(self, wname: str, argv: list, what: str, peer_name: str = "the other machine") -> bool:
+    def _open_peer_window(self, wname: str, argv: list, what: str, peer_name: str = "the other machine",
+                          reconnect: bool = False) -> bool:
         gw = self.tmux
         pool = os.environ.get("HUB_POOL_SESSION") or "pool"
         if not gw.is_io_allowed():
@@ -283,7 +298,7 @@ class PeerViewMixin:
                 self._dirty = True
                 return False
             if wname not in gw.list_windows(pool, server="pool"):
-                gw.run(["new-window", "-t", f"{pool}:", "-n", wname, _peers.window_command(argv, peer_name)], server="pool",
+                gw.run(["new-window", "-t", f"{pool}:", "-n", wname, _peers.window_command(argv, peer_name, reconnect)], server="pool",
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=False)
             gw.run(["select-window", "-t", f"{pool}:{wname}"], server="pool",
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=False)
@@ -418,15 +433,16 @@ class PeerViewMixin:
         """`[(x, text, action)]` from column `x`: where this session runs (part of the dim meta line) and a click to move
         it. The machine you sit at is always on the left, and only the arrow turns: ` · Work ⇢ Remote` for a session
         here, ` · Work ⇠ Remote` for one on Remote (its header is drawn over there and seen here). With more machines:
-        ` · Work ⇢ A  ⇢ B`. Empty when it can't move or won't fit."""
+        ` · Work ⇢ A  ⇢ B`. The bright name (`at`) is where the session runs; the click target stays dim until hovered,
+        or it reads as if the session were already there. Empty when it can't move or won't fit."""
         moves = [(a.split(":", 1)[1], a) for _, a in self.header_move_specs(s)]
         if not moves:
             return []
         own = self.own_machine_name()
         if len(moves) == 1 and getattr(self, "_seen_from_peer", False):
-            parts = [(" · ", "here"), (f"{moves[0][0]} ⇠", moves[0][1]), (f" {own}", "here")]
+            parts = [(" · ", "here"), (f"{moves[0][0]} ⇠", moves[0][1]), (" ", "here"), (own, "at")]
         else:
-            parts = [(f" · {own} ", "here")]
+            parts = [(" · ", "here"), (own, "at"), (" ", "here")]
             for k, (name, act) in enumerate(moves):
                 parts += ([("  ", "here")] if k else []) + [(f"⇢ {name}", act)]
         out = []

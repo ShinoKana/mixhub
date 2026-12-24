@@ -106,8 +106,10 @@ class RelayMixin:
             return dim
         if r_act == "label":
             return curses.color_pair(P_HOVER_DIM if on_header_band else P_DIM)
-        if r_act == "cli_restart" or r_act.startswith("move_to:"):
-            # A session's own actions on its header: readable at rest, bold and underlined under the pointer
+        if r_act.startswith("move_to:"):
+            return (bright | curses.A_UNDERLINE) if r_hov else dim
+        if r_act == "cli_restart":
+            # A session's own action on its header: readable at rest, bold and underlined under the pointer
             rest = curses.color_pair(P_HOVER if on_header_band else P_WHITE)
             return (rest | curses.A_BOLD | curses.A_UNDERLINE) if r_hov else rest
         if r_act == "relay_back":

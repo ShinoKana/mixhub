@@ -18,7 +18,7 @@ from typing import Optional
 FORMAT = 1
 POLL_S = 10.0
 STALE_S = 45.0
-SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=1")
+SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=6")
 REMOTE_LS = "\"$SHELL\" -lc 'mixhub ls --json'"
 
 
@@ -215,15 +215,28 @@ class PeerPoller:
             self._wake.clear()
 
 
-def window_command(argv: list, peer_name: str) -> str:
+# Undo what a full-screen program on the peer switched on: mouse and focus reports, bracketed paste, alternate screen.
+_TERM_RESET = "\\033[?1000l\\033[?1002l\\033[?1003l\\033[?1006l\\033[?1004l\\033[?2004l\\033[?1049l\\033[?25h"
+
+
+def window_command(argv: list, peer_name: str, reconnect: bool = False, retry_s: int = 5) -> str:
     """Shell command for a local tmux window running `argv` (an ssh to the peer).
 
     If ssh fails (peer asleep, offline, MixHub missing there) the window stays open with the reason
-    instead of vanishing, and closes on Enter.
+    instead of vanishing, and closes on Enter. reconnect=True (only for a command that is safe to repeat,
+    like attaching) retries a dropped connection (ssh exit 255) every `retry_s` seconds until Enter is pressed.
     """
-    msg = "Could not open this on %s" % peer_name
-    return "%s; rc=$?; if [ $rc -ne 0 ]; then printf '\\n%%s (ssh exit %%s). Press Enter to close.\\n' %s \"$rc\"; read _; fi" % (
-        shlex.join(argv), shlex.quote(msg))
+    run = shlex.join(argv)
+    failed = "printf '%s\\n%%s (ssh exit %%s). Press Enter to close.\\n' %s \"$rc\"; stty -echo 2>/dev/null; read _" % (
+        _TERM_RESET, shlex.quote("Could not open this on %s" % peer_name))
+    if not reconnect:
+        return "%s; rc=$?; if [ $rc -ne 0 ]; then %s; fi" % (run, failed)
+    lost = "printf '%s\\n%%s. Reconnecting; Enter closes this window.\\n' %s" % (
+        _TERM_RESET, shlex.quote("Lost the connection to %s" % peer_name))
+    # `sleep 1`: a shell whose `read` has no -t must not spin
+    return ("while :; do %s; rc=$?; [ $rc -eq 255 ] || break; %s; stty -echo 2>/dev/null; "
+            "if read -t %d _ 2>/dev/null; then rc=0; break; fi; sleep 1; stty echo 2>/dev/null; done; "
+            "if [ $rc -ne 0 ]; then %s; fi") % (run, lost, retry_s, failed)
 
 
 def remote(cmd: str) -> str:

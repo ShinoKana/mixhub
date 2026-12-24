@@ -153,9 +153,9 @@ The new session is titled `↳ <source title>`.
 
 ## Using a second machine
 
-**Optional; most people can skip this section.** On one machine there is nothing to set up or turn off: without `peers` in `Preferences`, no machine names, arrows or move buttons appear anywhere. It is for people who keep agents running on two of their own machines, say a laptop and an always-on desktop, and sometimes want a conversation to continue on the other one. To only watch or answer a session from elsewhere, you don't need to move it: open it from the sidebar, or use the agent's own remote control.
+**Experimental and optional; most people can skip this section.** On one machine there is nothing to set up or turn off: without `peers` in `Preferences`, no machine names, arrows or move buttons appear anywhere. It is for people who keep agents running on two of their own machines, say a laptop and an always-on desktop, and sometimes want a conversation to continue on the other one. To only watch or answer a session from elsewhere, you don't need to move it: open it from the sidebar, or use the agent's own remote control.
 
-With a second machine set up, MixHub can list its sessions in the sidebar, in the same Pinned / Active / Recent sections as local ones with the machine's name on the row (they ring and show unread like local ones), open them, start new ones there, and move a Claude session from one machine to the other. The footer shows both machines' CPU and memory. It only uses ssh, polling the other machine every 10 seconds; nothing new listens on the network.
+With a second machine set up, MixHub can list its sessions in the sidebar, in the same Pinned / Active / Recent sections as local ones with a letter on every row for the machine it is on, such as `R` for Remote and `L` for Laptop (they ring and show unread like local ones), open them, start new ones there, and move a Claude session from one machine to the other. The footer shows both machines' CPU and memory. It only uses ssh, polling the other machine every 10 seconds; nothing new listens on the network.
 
 Where a session should run: on the machine that has what it depends on, such as browser logins, mail tokens, USB devices or files that live only there. The other machine suits long or heavy work that needs none of those.
 
@@ -176,20 +176,24 @@ Then add it to `Preferences` on the machine you sit at:
 
 `name` is what the sidebar shows, `ssh` is the host alias. `default_peer` is optional: the New Session card then starts on that machine unless you pick `Local`. Leave it out if most of your work needs this machine.
 
-Moving a session (Claude only): `mixhub move ID --to Remote`, or `Move to Remote` (in the sidebar preview, or the machine name above a running session, described below), stops it here, carries the transcript and the exact working state of the git repo it runs in (commits, staged, unstaged and untracked files; nothing is committed or pushed), and resumes it there. Add `--carry PATH` for each other repo it changed, `--dry-run` to see the plan first, and `--from Remote` (or `Bring back here`) to bring it back. Until it comes back, the copy here is locked: it is never resumed here, and its row names the other machine. From the command line, a session that wasn't running stays asleep on the other machine. If a move is cut off, run it again or click `Finish move to Remote`. Scheduled tasks created inside the session don't move with it.
+Moving a session (Claude only): `mixhub move ID --to Remote`, or `Move to Remote` (in the sidebar preview, or the machine name above a running session, described below), stops it here, carries the transcript and the exact working state of the git repo it runs in (commits, staged, unstaged and untracked files; nothing is committed or pushed), and resumes it there. Add `--carry PATH` for each other repo it changed, `--dry-run` to see the plan first, and `--from Remote` (or `Bring back here`) to bring it back. Until it comes back, the copy here is locked: it is never resumed here, and its row shows the other machine's letter. From the command line, a session that wasn't running stays asleep on the other machine. If a move is cut off, run it again or click `Finish move to Remote`. Scheduled tasks created inside the session don't move with it.
 
-The line above a running session shows where it runs. The machine you sit at is always on the left, and the arrow points to where a click would move the session:
+The line above a running session shows where it runs. The machine you sit at is always on the left, the bright name is where the session runs now, and the arrow points to where a click would move it:
 
-| Above the session | It runs on | Clicking the bright name |
+| Above the session | It runs on | Clicking the dim name |
 | :--- | :--- | :--- |
-| `Laptop ⇢ Remote` | the laptop, where you are | moves it to Remote |
-| `Laptop ⇠ Remote` | Remote, opened from the laptop | brings it back to the laptop |
+| **Laptop** ⇢ Remote | the laptop, where you are | moves it to Remote |
+| Laptop ⇠ **Remote** | Remote, opened from the laptop | brings it back to the laptop |
 
 This needs each machine to list the other under `peers`; the arrow only appears for a machine the session can move to.
 
 On the receiving machine a move writes the transcript under `~/.claude/projects/` (a file it replaces is kept under `data/move-backups/`), the carried repos (a stale copy there is stashed, never reset), and a lock in `data/moved/`.
 
-Moving is kept deliberately small and won't grow: no guessing which repos to carry, no choosing a machine by load, no moving other agents. If Claude Code gains its own machine-to-machine move, MixHub's will be removed, keeping only the lock and the machine name on the row.
+Moving is kept deliberately small and won't grow: no guessing which repos to carry, no choosing a machine by load, no moving other agents. If Claude Code gains its own machine-to-machine move, MixHub's will be removed, keeping only the lock and the machine letter on the row.
+
+Text you select in a session goes to this machine's clipboard. When you are looking at it over ssh from the other machine, it is sent to that machine's clipboard as well, if each lists the other under `peers`.
+
+**What to expect.** This part is experimental and has only been used between two Macs with one peer. Linux on either side, or more than one peer, is untested. Not supported: different user names or home folder paths on the two machines, and moving Codex, Antigravity or other agents. A move carries the conversation and its git repo, nothing else: files outside the repo, API keys, browser logins and scheduled jobs have to be on the other machine already. The transcript is sent in one go, so over a slow or unstable link a very long session (hundreds of MB) can fail; nothing is lost, run the move again on a better connection. Try `--dry-run` and a session you can spare first.
 
 ## Web workbench and notifications
 

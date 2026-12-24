@@ -121,6 +121,12 @@ def main():
     if command == "carry":
         from mixhub.cli.tools import run_carry
         return run_carry(args[1:])
+    if command == "view-follow":
+        from mixhub.move.remote_cmds import main_view_follow
+        return main_view_follow(args[1:])
+    if command == "clip":
+        from mixhub.tmux.clip import main as clip_main
+        return clip_main(args[1:])
     if command == "shell-hook":
         # zsh snippet: a Terminal window restored after a crash reconnects to the MixHub it was showing
         from mixhub.tmux.outer import shell_hook

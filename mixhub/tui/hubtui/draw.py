@@ -32,6 +32,8 @@ from mixhub.tui.core.style import (
     P_DONE,
     P_HOVER,
     P_HOVER_DIM,
+    P_MACHINE_1,
+    P_MACHINE_2,
     P_META,
     P_STAT_LBL,
     P_STAT_T3,
@@ -44,7 +46,7 @@ from mixhub.tui.core.style import (
     resolve_title_fade_pair,
 )
 from mixhub.tui.quota import get_cli_quota_summary
-from mixhub.tui.sidebar_rows import layout_sidebar_row_32, render_sidebar_row_cells, rss_label, sidebar_filter_tab_ranges, with_machine, with_rss
+from mixhub.tui.sidebar_rows import layout_sidebar_row_32, render_sidebar_row_cells, machine_tags, rss_label, sidebar_filter_tab_ranges, with_machine, with_rss
 from mixhub.tui.web import WEB_LINK_LABEL
 from mixhub.tui.widgets.preview_bar import MSG_MOVE_RACE
 
@@ -194,6 +196,7 @@ class DrawMixin:
                     for mx0, m_txt, m_act in machines:
                         m_hov = hy == 0 and mx0 <= hx < mx0 + disp_width(m_txt)
                         self.stdscr.addstr(0, mx0, m_txt, curses.color_pair(hdr_dim_pair) if m_act == "here" else
+                                           curses.color_pair(hdr_title_pair) if m_act == "at" else
                                            self._relay_item_attr(m_act, m_hov, "CLOSED", False, on_header_band=True))
                     if h >= 2:
                         self.stdscr.addstr(1, badge_x, b_ch, curses.color_pair(b_hov_pair) | curses.A_BOLD)
@@ -319,6 +322,11 @@ class DrawMixin:
 
             # Blank every list row first: no leftover cell / half CJK wide char from the previous frame bleeds through
             row_blank = " " * max(1, left_w - 1)
+            peer_names = [p["name"] for p in self._peer_cfg()]
+            own_machine = self.own_machine_name() if peer_names else ""
+            tags = machine_tags([own_machine, *peer_names]) if peer_names else {}
+            # By name, not by "here / there": a machine keeps its colour whichever sidebar shows it
+            tag_pairs = {tags[n]: (P_MACHINE_1, P_MACHINE_2)[i % 2] for i, n in enumerate(sorted(tags))}
             for ry in range(list_top, list_bottom):
                 try:
                     self.stdscr.addstr(ry, 0, row_blank, curses.color_pair(P_UNSEL))
@@ -366,10 +374,10 @@ class DrawMixin:
                 is_wait = (not is_working_now) and s_state in ("wait_input", "wait")
                 is_unread = False if (is_sel or is_working_now) else self.is_session_unread(s)
                 row_layout_fn = render_sidebar_row_cells if is_legacy_single_mock else layout_sidebar_row_32
-                machine = s["_peer"]["name"] if s.get("_peer") else self.moved_peer_of(s)
+                machine = (s["_peer"]["name"] if s.get("_peer") else self.moved_peer_of(s)) or own_machine
                 cells = row_layout_fn(s, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
-                if machine:  # same row as a local one, plus the name of the machine it is on
-                    cells = with_machine(cells, str(s.get("title") or ""), machine)
+                if machine:  # with a second machine, every row says which one its session is on
+                    cells = with_machine(cells, str(s.get("title") or ""), tags.get(machine, machine))
                 if (is_sel or is_hov) and not is_legacy_single_mock:
                     cells = with_rss(cells, str(s.get("title") or ""), rss_label(s))  # memory of the row being looked at
                 # Right-hand timestamp color priority (legacy single mock keeps amber `P_WAIT | A_BOLD`).
@@ -431,7 +439,7 @@ class DrawMixin:
                     if cells.get("rss_label"):
                         self.stdscr.addstr(ry, cells["rss_x"], cells["rss_label"], curses.color_pair(P_META))
                     if cells.get("machine"):
-                        self.stdscr.addstr(ry, cells["machine_x"], cells["machine"], curses.color_pair(P_META if is_sel or is_hov else P_DIM))
+                        self.stdscr.addstr(ry, cells["machine_x"], cells["machine"], curses.color_pair(tag_pairs.get(cells["machine"], P_META)))
                     age_x = cells["age_x"]
                     is_pinned = bool(s.get("pinned"))
                     if show_row_actions:
@@ -679,10 +687,10 @@ class DrawMixin:
                 tog_attr = (curses.color_pair(P_WHITE) | curses.A_BOLD) if tog_hov else curses.color_pair(P_DIM)
                 peer_m = self._footer_peer_machine()
                 if peer_m is not None:
-                    # Two machines: one row each (the peer above `Local`); the quota above them
+                    # Two machines: one row each (the peer above this one); the quota above them
                     self._footer_machine_rows = 2
                     self._draw_machine_row(h - 2, peer_m[0], peer_m[1], left_w)
-                    self._draw_machine_row(h - 1, "Local", self._local_machine_status(now_mono), left_w,
+                    self._draw_machine_row(h - 1, self.own_machine_name(), self._local_machine_status(now_mono), left_w,
                                            toggle="▸" if q_collapsed else "▴", web=True, hx=hx, hy=hy)
                 else:
                     self._footer_machine_rows = 1

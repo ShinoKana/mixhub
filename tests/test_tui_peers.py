@@ -53,6 +53,7 @@ class PeersTuiTest(unittest.TestCase):
         with patch.object(tui.HubTUI, "_init_colors"), patch("tui.curses.color_pair", side_effect=lambda p: p << 8):
             app = tui.HubTUI(scr, sidebar_only=True, hub_instance=self.hub, caf=MagicMock(),
                              seen_path=str(self.root / "data" / "seen.json"))
+            app._own_machine = "Laptop"
         if peers:
             app._peers_cfg = [REMOTE]
             app._peer_cache_dir = self.cache
@@ -72,6 +73,15 @@ class PeersTuiTest(unittest.TestCase):
             app.draw()
             return [c.args[2] for c in app.stdscr.addstr.call_args_list if len(c.args) > 2 and isinstance(c.args[2], str)]
 
+    def test_a_session_copied_to_the_other_machine_is_listed_once(self):
+        from mixhub.tui.hubtui.peers_view import one_row_per_session as one
+        row = lambda **k: {"tool": "codex", "id": "c1", **k}
+        there = lambda **k: {"tool": "codex", "id": "peer:x", "_peer": {"tool": "codex", "id": "c1"}, **k}
+        for mine, other, kept in ((row(), there(), 0), (row(), there(pinned=True), 1), (row(isLive=True), there(pinned=True), 0),
+                                  (row(pinned=True), there(isLive=True), 1)):
+            self.assertEqual(one([mine], [other]), [[mine, other][kept]])
+        self.assertEqual(len(one([row(tool="claude")], [{**there(), "_peer": {"tool": "claude", "id": "c1"}}])), 2)
+
     # --- rows -----------------------------------------------------------------------------------------------
     def test_peer_rows_sit_in_the_state_sections_and_name_their_machine(self):
         now = time.time()
@@ -90,11 +100,21 @@ class PeersTuiTest(unittest.TestCase):
         self.assertEqual([r["count"] for r in rows if r["kind"] == "header"], [1, 2, 3])
         self.assertTrue(all(app.sessions[r["idx"]] is r["session"] for r in rows if r["kind"] == "session"))
         texts = self.drawn_texts(app)
-        self.assertGreaterEqual(texts.count("Remote"), 3)
+        tags = [t for t in texts if t in ("R", "L")]
+        self.assertEqual(tags, ["R", "L", "R", "L", "R", "L"])  # one letter per row: the machine the session is on
         for line in app.stdscr.addstr.call_args_list:
             a = line.args
             if isinstance(a[2], str):
                 self.assertLessEqual(a[1] + tui.disp_width(a[2]), 32)
+
+    def test_machine_letters_grow_until_they_differ_and_need_a_second_machine(self):
+        from mixhub.tui.sidebar_rows import machine_tags
+        self.assertEqual(machine_tags(["laptop", "Remote"]), {"laptop": "L", "Remote": "R"})
+        self.assertEqual(machine_tags(["mini", "macbook"]), {"mini": "Mi", "macbook": "Ma"})
+        app = self.make(peers=False)
+        app.sessions[0:0] = [self.local_row()]
+        app._peers_cfg = []
+        self.assertNotIn("L", self.drawn_texts(app))
 
     def test_exit_to_terminal_detaches_only_this_view(self):
         app = self.make(peers=False)
@@ -231,7 +251,7 @@ class PeersTuiTest(unittest.TestCase):
             self.put_system(app, [100, 50, 850, 0], now - 10)
             rows = self.footer_rows(app)
             self.assertEqual(self.line(rows[28]), "   Remo…  --% 45.0/48G")
-            self.assertEqual(self.line(rows[29])[:23], " ▴ Local  32% 14.8/16G!")
+            self.assertEqual(self.line(rows[29])[:23], " ▴ Lapt…  32% 14.8/16G!")
             self.assertEqual(rows[29][25][0], tui.WEB_LINK_LABEL)
             self.put_system(app, [200, 100, 1000, 0], now - 1)
             self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo…  50% 45.0/48G")
@@ -268,7 +288,7 @@ class PeersTuiTest(unittest.TestCase):
         for h in (16, 14, 12):
             rows = self.footer_rows(app, h=h)
             self.assertIn("Remo…", self.line(rows[h - 2]))
-            self.assertIn("Local", self.line(rows[h - 1]))
+            self.assertIn("Lapt…", self.line(rows[h - 1]))
             for r in rows.values():
                 for x, (text, _) in r.items():
                     self.assertLessEqual(x + tui.disp_width(text), 32)
@@ -312,7 +332,7 @@ class PeersTuiTest(unittest.TestCase):
         self.assertNotEqual(bool(app.footer_quota_collapsed), before)
         rows = self.footer_rows(app)
         self.assertIn("Remo…", self.line(rows[28]))
-        self.assertIn("Local", self.line(rows[29]))
+        self.assertIn("Lapt…", self.line(rows[29]))
 
     def test_peer_session_rss_comes_through(self):
         app = self.make(sessions=[raw(rssMiB=812.4), raw("no-rss")])
@@ -334,7 +354,7 @@ class PeersTuiTest(unittest.TestCase):
         self.drawn_texts(app)
         calls = [c.args for c in app.stdscr.addstr.call_args_list if len(c.args) > 2 and c.args[2] == "1.3G"]
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][1] + 4, 5 + 21 - len(" Remote"))  # right end of the title area, before the machine name
+        self.assertEqual(calls[0][1] + 4, 5 + 21 - len(" R"))  # right end of the title area, before the machine letter
 
     def test_click_selects_peer_row_and_writes_peer_selection(self):
         app = self.make(sessions=[raw(isLive=False, agentState="done_idle", inMixHubWindow=False)])
@@ -393,7 +413,7 @@ class PeersTuiTest(unittest.TestCase):
 
     # --- open on peer -----------------------------------------------------------------------------------------
     def expected_cmd(self):
-        return P.window_command(P.ssh_argv(REMOTE, P.remote(f"mixhub attach {RID}"), tty=True), "Remote")
+        return P.window_command(P.ssh_argv(REMOTE, P.remote(f"mixhub attach {RID}"), tty=True), "Remote", reconnect=True)
 
     def test_enter_creates_window_with_ssh_command(self):
         app = self.make()

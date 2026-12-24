@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-from mixhub.core.launch import code_command
+from mixhub.core.launch import CLI_MODULE, code_command, module_command
 from mixhub.core.textwidth import disp_trunc
 from mixhub.i18n import t
 from mixhub.tmux import commands as _commands
@@ -78,6 +78,12 @@ def configure_tmux_mouse_and_copy(sock_name: str | None, env: dict | None = None
     _sanitize_tmux_terminal_overrides(base, env=env)
     t_args = ["-t", session_target] if session_target else ["-g"]
     copy_cmd = clipboard_copy_cmd()
+    selection_hooks = []
+    if sock_name:  # the agents' server: see mixhub/tmux/clip.py
+        clip = shlex.join(module_command(CLI_MODULE, "clip", "--buffer"))
+        copy_cmd = f"{copy_cmd}; {clip}" if copy_cmd else clip
+        selection_hooks = [["set-hook", "-g", f"{event}[90]", "run-shell -b " + shlex.quote(clip)]
+                           for event in ("after-load-buffer", "after-set-buffer")]
     # Outer `hub` (sock_name is None) forwards MouseDrag1Pane via `send-keys -M` without entering copy-mode
     # so double-layer tmux mouse drag never fights; inner `hubpool` handles `copy-mode -M`!
     if sock_name:
@@ -149,6 +155,7 @@ def configure_tmux_mouse_and_copy(sock_name: str | None, env: dict | None = None
         # Wheel up/down forwards SGR wheel events cleanly in split-pane workspace and enters copy-mode on inner CLI panes
         wheel_up_binding,
         wheel_down_binding,
+        *selection_hooks,
     ]
     for c in cmds:
         subprocess.run([*base, *c], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)

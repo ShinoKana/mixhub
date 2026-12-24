@@ -322,7 +322,7 @@ class ReaderMixin:
                 if s:
                     meta_x, meta = self._header_meta(s, w)
                     hdr_info["machines"] = self.header_machine_items(s, meta_x + disp_width(meta), w - 2)
-                    m_hits = [(x0, x0 + disp_width(txt), act) for x0, txt, act in hdr_info["machines"] if act != "here"]
+                    m_hits = [(x0, x0 + disp_width(txt), act) for x0, txt, act in hdr_info["machines"] if act not in ("here", "at")]
                     if m_hits:
                         self._relay_hits[0] = m_hits
 

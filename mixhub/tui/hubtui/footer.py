@@ -115,7 +115,7 @@ class FooterMixin:
 
     def _draw_machine_row(self, y: int, name: str, st: dict, left_w: int, *, toggle: str | None = None, web: bool = False,
                           hx: int = -1, hy: int = -1) -> None:
-        """One machine row (peer or `Local`); the Local row also carries the quota toggle and the `↗ web` link."""
+        """One machine row (the peer or this one); this one also carries the quota toggle and the `↗ web` link."""
         web_x = left_w - 2 - disp_width(WEB_LINK_LABEL)
         limit = web_x - 1 if web else left_w - 1
         try:

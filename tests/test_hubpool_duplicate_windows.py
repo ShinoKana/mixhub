@@ -48,14 +48,14 @@ class FakeTmux:
 
 
 class DuplicateWindowTest(unittest.TestCase):
-    def activate(self, tmux):
+    def activate(self, tmux, **kw):
         session = {"id": SID, "tool": "claude", "cwd": "/tmp"}
         with mock.patch.object(pool.subprocess, "run", side_effect=tmux.run), \
                 mock.patch.object(pool.subprocess, "Popen"), \
                 mock.patch.object(pool._headers, "ensure_hubpool_window_header"), \
                 mock.patch.object(pool, "_enforce_hubpool_header_height", create=True), \
                 mock.patch.object(pool, "find_hubpool_window_for_session", return_value=None):
-            return pool.activate_session_in_hubpool(session, "hub", force_takeover=True, focus_outer=False)
+            return pool.activate_session_in_hubpool(session, "hub", force_takeover=True, focus_outer=False, **kw)
 
     def test_two_windows_with_the_same_name_are_reused_not_joined_by_a_third(self):
         tmux = FakeTmux(["reader", WNAME, WNAME])
@@ -68,6 +68,13 @@ class DuplicateWindowTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HUB_POOL_SESSION": "pool-view-2"}):
             self.assertTrue(self.activate(tmux))
         self.assertIn(["select-window", "-t", "pool-view-2:@2"], [c[:3] for c in tmux.calls])
+
+    def test_a_background_start_selects_nothing(self):
+        for windows in (["reader"], ["reader", WNAME]):
+            tmux = FakeTmux(windows)
+            self.assertTrue(self.activate(tmux, select=False))
+            self.assertTrue(all("-d" in c for c in tmux.new_windows()))
+            self.assertEqual([c for c in tmux.calls if c[:1] == ["select-window"]], [])
 
     def test_a_missing_window_is_created_once_and_selected_by_id(self):
         tmux = FakeTmux(["reader"])

@@ -64,6 +64,36 @@ def test_window_command_pauses_on_ssh_failure_and_not_on_success():
     assert r.stdout == ""
 
 
+def test_window_command_reconnects_after_a_dropped_connection(tmp_path):
+    import subprocess as sp
+    n = tmp_path / "n"
+    drops_twice = "echo x >> %s; [ $(wc -l < %s) -ge 3 ] || exit 255" % (n, n)
+    cmd = P.window_command(["sh", "-c", drops_twice], "Remote", reconnect=True, retry_s=1)
+    r = sp.run(["sh", "-c", "sleep 8 | (%s)" % cmd], capture_output=True, text=True, timeout=20)
+    assert n.read_text().count("x") == 3  # two drops, then a normal exit closes the window
+    assert "Lost the connection to Remote" in r.stdout
+    assert "Press Enter to close" not in r.stdout
+    assert "\x1b[?1003l" in r.stdout  # mouse reports off: they were printed as text over the message
+
+
+def test_window_command_enter_stops_reconnecting():
+    import subprocess as sp
+    cmd = P.window_command(["sh", "-c", "exit 255"], "Remote", reconnect=True, retry_s=5)
+    r = sp.run(["sh", "-c", cmd], input="\n", capture_output=True, text=True, timeout=4)
+    assert r.stdout.count("Lost the connection") == 1
+
+
+def test_window_command_never_repeats_a_new_session():
+    import subprocess as sp
+    r = sp.run(["sh", "-c", P.window_command(["sh", "-c", "exit 255"], "Remote")], input="\n", capture_output=True, text=True, timeout=4)
+    assert "Could not open this on Remote (ssh exit 255)" in r.stdout
+
+
+def test_a_short_network_stall_does_not_drop_ssh():
+    o = dict(x.split("=") for x in P.SSH_OPTS if "=" in x)
+    assert int(o["ServerAliveInterval"]) * int(o["ServerAliveCountMax"]) >= 45
+
+
 def test_cache_keeps_host_and_hostname_fresh_and_stale(tmp_path):
     d = str(tmp_path)
     ok = lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps(

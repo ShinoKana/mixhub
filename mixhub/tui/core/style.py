@@ -91,6 +91,8 @@ P_FADE_HOV_3 = 64        # fg 239 (#4e4e4e), bg 235 (Full-band hover 255 title f
 P_FADE_SEL_1 = 65        # fg 250 (#bcbcbc), bg 237 (Full-band selected 255 title fade cell -3)
 P_FADE_SEL_2 = 66        # fg 245 (#8a8a8a), bg 237 (Full-band selected 255 title fade cell -2)
 P_FADE_SEL_3 = 67        # fg 241 (#626262), bg 237 (Full-band selected 255 title fade cell -1)
+P_MACHINE_1 = 71         # fg 110 (soft blue): letter of the first machine by name
+P_MACHINE_2 = 72         # fg 181 (soft pink): letter of the second
 
 P_ACT_PRI_HOV = P_BTN_HOT
 P_ACT_SEC = P_BTN_SEC
@@ -431,6 +433,8 @@ __all__ = [
     "P_LIVE",
     "P_LIVE_HOV",
     "P_LIVE_SEL",
+    "P_MACHINE_1",
+    "P_MACHINE_2",
     "P_META",
     "P_META_ON_BAR",
     "P_REC",

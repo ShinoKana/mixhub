@@ -44,7 +44,8 @@ class Rec:
                     return w
             return None
 
-        def activate(s, outer=None, force_takeover=True, app=None, focus_outer=True):
+        def activate(s, outer=None, force_takeover=True, app=None, focus_outer=True, select=True):
+            self.selected = select
             self.activated.append((s["id"], force_takeover, app, focus_outer))
             self.windows.append("w-%s-%s" % (s["tool"], s["id"][:12]))
             return True
@@ -74,10 +75,11 @@ def test_open_dormant_resumes_detached_without_takeover():
     assert r.ensured == 1
 
 
-def test_open_restores_previously_selected_window():
+def test_open_never_changes_what_a_running_workspace_shows():
     r = Rec()
     R.open_session(SID, r.deps([sess()]))
-    assert ("select-window", "-t", "@1") in r.calls
+    assert r.selected is False
+    assert not [c for c in r.calls if c[0] == "select-window"]
 
 
 def test_open_already_live_in_pool_is_noop():
@@ -132,8 +134,42 @@ def test_open_does_not_trust_the_cache_when_the_window_is_gone():
 
 def test_attach_argv_is_a_grouped_session():
     argv = R.attach_argv("w-claude-1", view="view-abc", pool="pool")
-    assert argv == ["tmux", "-L", "hubpool", "new-session", "-t", "pool", "-s", "view-abc", ";",
+    assert argv[:-6] == ["tmux", "-L", "hubpool", "new-session", "-t", "pool", "-s", "view-abc", ";",
                     "set-option", "destroy-unattached", "on", ";", "select-window", "-t", "view-abc:w-claude-1"]
+    assert argv[-6:-1] == [";", "set-hook", "-t", "view-abc", "session-window-changed"]
+    assert argv[-1].startswith("run-shell -b ") and "view-follow view-abc w-claude-1" in argv[-1]
+
+
+class ViewTmux:
+    """One view on a pool whose windows change after a number of looks."""
+
+    def __init__(self, *looks):
+        self.looks, self.calls, self.busy = list(looks), [], ""
+
+    def __call__(self, args, **kw):
+        out = ""
+        if args[0] == "list-windows":
+            out = "\n".join(self.looks.pop(0) if len(self.looks) > 1 else self.looks[0])
+        elif args[0] == "show-options":
+            out = self.busy
+        else:
+            self.calls.append(tuple(args))
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+
+def test_a_view_never_stays_on_another_session():
+    go = lambda t: R.follow_view("view-a", "w-1", t, wait_s=1, sleep=lambda s: None)
+    t = ViewTmux(["reader", "w-2"], ["reader", "w-2"], ["reader", "w-2", "w-1"])  # restarted
+    assert go(t) == "back"
+    assert [c for c in t.calls if c[0] == "select-window"] == [("select-window", "-t", "view-a:reader"), ("select-window", "-t", "view-a:w-1")]
+    t = ViewTmux(["reader", "w-2"])  # gone for good
+    assert go(t) == "detached" and t.calls[-1] == ("kill-session", "-t", "view-a")
+    assert not [c for c in t.calls if c[-1] == "view-a:w-2"]
+    t = ViewTmux(["reader", "w-1"])  # its window is there: someone picked another one on purpose
+    assert go(t) == "kept" and not t.calls
+    t = ViewTmux(["reader", "w-2"])
+    t.busy = "1"
+    assert go(t) == "busy" and not t.calls
 
 
 def test_attach_execs_tmux_after_open(capsys):

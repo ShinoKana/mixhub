@@ -179,11 +179,12 @@ def activate_session_in_hubpool(
     force_takeover: bool = True,
     app: "HubTUI | None" = None,
     focus_outer: bool = True,
+    select: bool = True,
 ) -> bool:
     """
     Switch `hubpool` right pane to `s`'s live CLI window `w-<tool>-<id[:12]>` if it already exists,
     or spawn a new `hubpool` window resuming `s` (releasing idle external lock when `force_takeover=True`),
-    and focus the outer right pane.
+    and focus the outer right pane. `select=False` starts it without any view leaving the window it shows.
     """
     if not s or not s.get("id"):
         return False
@@ -241,7 +242,8 @@ def activate_session_in_hubpool(
 
     win_id = _hubpool_window_id(pool_sess, wname, env)
     has_win = win_id is not None and (
-        subprocess.run(
+        not select
+        or subprocess.run(
             # `<view>:@N`: the window is in every view's session group; a bare `@N` lets tmux pick the view
             ["tmux", "-L", "hubpool", "select-window", "-t", f"{pool_sess}:{win_id}"],
             stdout=subprocess.DEVNULL,
@@ -308,7 +310,7 @@ def activate_session_in_hubpool(
     inner_cmd = " ".join(shlex.quote(x) for x in cmd_argv)
     shell_cmd = _commands._build_hubpool_cli_wrapper_cmd(s.get("tool", ""), s["id"], wname, cwd, inner_cmd)
     created = subprocess.run(
-        ["tmux", "-L", "hubpool", "new-window", "-P", "-F", "#{window_id}", "-t", "pool:", "-n", wname, "-c", cwd,
+        ["tmux", "-L", "hubpool", "new-window", *([] if select else ["-d"]), "-P", "-F", "#{window_id}", "-t", "pool:", "-n", wname, "-c", cwd,
          shell_cmd],
         capture_output=True,
         text=True,
@@ -324,12 +326,13 @@ def activate_session_in_hubpool(
             init_wins = set()
             app._initialized_header_wins = init_wins
         init_wins.add(wname)
-    subprocess.run(
-        ["tmux", "-L", "hubpool", "select-window", "-t", f"{pool_sess}:{new_id}" if new_id.startswith("@") else f"{pool_sess}:{wname}"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=env,
-    )
+    if select:
+        subprocess.run(
+            ["tmux", "-L", "hubpool", "select-window", "-t", f"{pool_sess}:{new_id}" if new_id.startswith("@") else f"{pool_sess}:{wname}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        )
     if created_ok:
         _record_hubpool_window(wname, present=True)
     draft = pop_unsent_draft(s["id"], path=getattr(app, "unsent_drafts_path", None))

@@ -56,6 +56,8 @@ from mixhub.tui.core.style import (
     P_LIVE,
     P_LIVE_HOV,
     P_LIVE_SEL,
+    P_MACHINE_1,
+    P_MACHINE_2,
     P_META,
     P_REC,
     P_SEL_WAIT,
@@ -92,6 +94,8 @@ class ColorsMixin:
             curses.init_pair(P_UNSEL, 252, -1)
             curses.init_pair(P_META, 244, -1)
             curses.init_pair(P_DIM, 240, -1)
+            curses.init_pair(P_MACHINE_1, 110, -1)
+            curses.init_pair(P_MACHINE_2, 181, -1)
             curses.init_pair(P_BORDER, 237, -1)
             curses.init_pair(P_USER_BOX, 255, 237)
             curses.init_pair(P_CODE, 147, -1)
@@ -163,6 +167,8 @@ class ColorsMixin:
             curses.init_pair(P_UNSEL, curses.COLOR_WHITE, -1)
             curses.init_pair(P_META, curses.COLOR_WHITE, -1)
             curses.init_pair(P_DIM, curses.COLOR_WHITE, -1)
+            curses.init_pair(P_MACHINE_1, curses.COLOR_CYAN, -1)
+            curses.init_pair(P_MACHINE_2, curses.COLOR_MAGENTA, -1)
             curses.init_pair(P_BORDER, curses.COLOR_WHITE, -1)
             curses.init_pair(P_USER_BOX, curses.COLOR_WHITE, curses.COLOR_BLACK)
             curses.init_pair(P_CODE, curses.COLOR_MAGENTA, -1)

@@ -18,6 +18,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from mixhub.core.launch import CLI_MODULE, module_command
+
 NEW_TOOLS = ("claude", "codex", "agy")
 
 
@@ -161,13 +163,9 @@ def open_session(sid: str, d: Deps) -> dict:
         d.hooks()
     except Exception:
         pass
-    prev = (d.tmux(["display-message", "-p", "-t", d.pool_session, "#{window_id}"]).stdout or "").strip()
-    try:
-        # force_takeover=False; app=None skips the lock release entirely, and we refused external sessions above
-        d.activate(s, None, force_takeover=False, app=None, focus_outer=False)
-    finally:
-        if prev.startswith("@"):  # activation selects the new window; keep what a running workspace shows
-            d.tmux(["select-window", "-t", prev])
+    # force_takeover=False; app=None skips the lock release entirely, and we refused external sessions above.
+    # select=False: a running workspace keeps showing what it shows.
+    d.activate(s, None, force_takeover=False, app=None, focus_outer=False, select=False)
     win = d.find_window(sid_full)
     # The finder may be cache-backed: confirm with tmux itself that the window really exists.
     listed = (d.tmux(["list-windows", "-t", d.pool_session, "-F", "#{window_name}"]).stdout or "").split()
@@ -179,8 +177,42 @@ def open_session(sid: str, d: Deps) -> dict:
 def attach_argv(window: str, view: str | None = None, pool: str = "pool") -> list[str]:
     """A grouped session of `pool`: its own current window, so other clients keep seeing what they see."""
     view = view or "view-" + secrets.token_hex(3)
+    follow = shlex.join(module_command(CLI_MODULE, "view-follow", view, window))
     return ["tmux", "-L", "hubpool", "new-session", "-t", pool, "-s", view, ";",
-            "set-option", "destroy-unattached", "on", ";", "select-window", "-t", f"{view}:{window}"]
+            "set-option", "destroy-unattached", "on", ";", "select-window", "-t", f"{view}:{window}", ";",
+            "set-hook", "-t", view, "session-window-changed", "run-shell -b " + shlex.quote(follow)]
+
+
+def follow_view(view: str, window: str, run: Callable, wait_s: float = 15, sleep=time.sleep) -> str:
+    """tmux moves a view whose window closed on to the next one, which is another session: what is typed there would
+    reach the wrong agent. Show the reader page instead, go back when the session returns (a restart), else detach."""
+    names = lambda: (run(["list-windows", "-t", view, "-F", "#{window_name}"]).stdout or "").split()
+    here = names()
+    if not here or window in here:
+        return "kept"
+    if (run(["show-options", "-qv", "-t", view, "@hub_following"]).stdout or "").strip():
+        return "busy"
+    run(["set-option", "-t", view, "@hub_following", "1"])
+    if "reader" in here:
+        run(["select-window", "-t", f"{view}:reader"])
+    for _ in range(int(wait_s / 0.25)):
+        sleep(0.25)
+        here = names()
+        if not here:
+            return "closed"
+        if window in here:
+            run(["select-window", "-t", f"{view}:{window}"])
+            run(["set-option", "-u", "-t", view, "@hub_following"])
+            return "back"
+    run(["kill-session", "-t", view])
+    return "detached"
+
+
+def main_view_follow(argv) -> int:
+    if len(argv) != 2 or not argv[0].startswith("view-"):
+        return 2
+    follow_view(argv[0], argv[1], _tmux)
+    return 0
 
 
 def peer_view_marker() -> str:
