@@ -2074,7 +2074,7 @@ class HubTest(unittest.TestCase):
 
         with patch.object(tui.HubTUI, "_init_colors", lambda self: None):
             ui = tui.HubTUI(DummyScreen(), hub_instance=self.hub, seen_path=str(self.home / "seen_toast.json"))
-        toast_msg = tui.format_ephemeral_handoff_toast(84200, 1200, 2.40)
+        toast_msg = "saved"
         self.assertTrue(ui.show_ephemeral_toast(toast_msg, ttl=5.0, now=100.0))
         self.assertEqual(ui.active_ephemeral_toast(now=103.0), toast_msg)
         # Auto-expires after 5.0 seconds

@@ -104,7 +104,6 @@ class TestSuiteIsolationTests(unittest.TestCase):
         import mixhub.core.prefs as core_prefs
         import mixhub.tui.paths as tui_paths
         from mixhub.hub.hub import Hub
-        from mixhub.providers.title_overrides import resolve_overrides_path
         from mixhub.tmux.outer import shell_hook
 
         self.assertTrue(os.environ.get("MIXHUB_HOME"), "tests/conftest.py must set MIXHUB_HOME before importing mixhub")
@@ -121,7 +120,6 @@ class TestSuiteIsolationTests(unittest.TestCase):
             "probe.DEFAULT_PROBE_RULES_PATH": probe_patterns.DEFAULT_PROBE_RULES_PATH,
             "core.prefs.preferences_path()": core_prefs.preferences_path(),
             "agy_filter.PREFERENCES_PATH": agy_prefs.PREFERENCES_PATH,
-            "title overrides default": resolve_overrides_path(),
             "shell hook marker": shell_hook().split("\n")[1].split("=", 1)[1],
         }
         defaults.update({f"tui.paths.{n}": getattr(tui_paths, n) for n in (
@@ -135,21 +133,6 @@ class TestSuiteIsolationTests(unittest.TestCase):
         self.assertTrue(_inside_checkout(str(REPO_ROOT / "data" / "seen.json")))
         self.assertTrue(_inside_checkout(str(REPO_ROOT)))
         self.assertFalse(_inside_checkout(str(REPO_ROOT) + "-sibling/data"))
-
-
-class LegacyLocationTests(unittest.TestCase):
-    """State goes to the state root, never to the old `~/.gemini/session-hub` install location."""
-
-    def test_title_overrides_follow_the_state_root(self) -> None:
-        from mixhub.providers.title_overrides import resolve_overrides_path
-
-        own = resolve_overrides_path(home_dir=os.path.expanduser("~"))
-        self.assertEqual(own, os.path.join(paths.STATE_ROOT, "data", "title_overrides.json"))
-        with tempfile.TemporaryDirectory() as fake_home:
-            other = resolve_overrides_path(home_dir=fake_home)
-            self.assertTrue(other.startswith(os.path.abspath(fake_home) + os.sep))
-        for path in (own, other):
-            self.assertNotIn(os.path.join(".gemini", "session-hub"), path)
 
 
 if __name__ == "__main__":

@@ -124,7 +124,6 @@ from mixhub.tui.web import WEB_LINK_LABEL, _ensure_web_and_open, web_archive_url
 from mixhub.tui.widgets.header_bar import RELAY_TOGGLE_CLOSED, RELAY_TOGGLE_OPEN, relay_layout
 from mixhub.tui.widgets.preview_bar import LBL_GOTO_CHIP, LBL_HISTORY, LBL_RESUME_CHIP, MSG_MOVE_RACE, ST_DORMANT
 from mixhub.tui.widgets.quota_table import _FOOTER_AGENTS, _morandi_quota_pair, pick_relay_target
-from mixhub.tui.widgets.toast import format_ephemeral_handoff_toast
 
 from mixhub.tmux import commands as _commands
 from mixhub.tmux import headers as _headers

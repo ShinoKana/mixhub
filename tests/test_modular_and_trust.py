@@ -216,202 +216,11 @@ class WorkspaceTrustAndNativeTitleTests(unittest.TestCase):
         rules_sync.ensure_workspace_trusted(str(corrupt_ws), home_dir=str(corrupt_home))
         self.assertEqual(bad_json_path.read_text(encoding="utf-8"), bad_raw)
 
-    def test_claude_native_title_read_and_write_sync(self) -> None:
-        sid = "11111111-2222-3333-4444-555555555555"
-        jsonl_path = self.base / f"{sid}.jsonl"
-        overrides_path = self.base / "title_overrides.json"
-        rows = [
-            {
-                "type": "user",
-                "message": {
-                    "role": "user",
-                    "content": [{"type": "text", "text": "Initial Claude prompt about auth"}],
-                },
-            },
-            {
-                "type": "assistant",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "Sure, inspecting auth module."}],
-                },
-            },
-        ]
-        jsonl_path.write_text(
-            "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
-            encoding="utf-8",
-        )
-
-        # 1. Read fallback native title from first user prompt
-        initial_title = providers.read_native_title(
-            "claude", sid, str(jsonl_path), overrides_path=str(overrides_path)
-        )
-        self.assertEqual(initial_title, "Initial Claude prompt about auth")
-
-        # 2. Write custom title -> appends `custom-title` record to .jsonl + syncs title_overrides.json
-        wres = providers.write_native_title(
-            "claude",
-            sid,
-            str(jsonl_path),
-            "Claude OAuth2 Refactor",
-            overrides_path=str(overrides_path),
-        )
-        self.assertTrue(wres["ok"])
-        self.assertTrue(wres["native_updated"])
-
-        # Verify .jsonl tail record
-        lines = [json.loads(ln) for ln in jsonl_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-        self.assertEqual(lines[-1]["type"], "custom-title")
-        self.assertEqual(lines[-1]["customTitle"], "Claude OAuth2 Refactor")
-        self.assertEqual(lines[-1]["sessionId"], sid)
-
-        # Verify title_overrides.json
-        ov_data = json.loads(overrides_path.read_text(encoding="utf-8"))
-        self.assertEqual(ov_data[f"claude:{sid}"], "Claude OAuth2 Refactor")
-
-        # 3. Read back updated title via both `providers` and `rules_sync`
-        self.assertEqual(
-            providers.read_native_title("claude", sid, str(jsonl_path), overrides_path=str(overrides_path)),
-            "Claude OAuth2 Refactor",
-        )
-        self.assertEqual(
-            providers.read_native_title("claude", sid, str(jsonl_path), overrides_path=str(overrides_path)),
-            "Claude OAuth2 Refactor",
-        )
-
-    def test_agy_native_title_read_and_write_sqlite_and_brain(self) -> None:
-        cid_db = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        cid_brain = "99999999-8888-7777-6666-555555555555"
-        agy_root = self.base / "antigravity-cli"
-        agy_root.mkdir(parents=True, exist_ok=True)
-        db_path = agy_root / "conversation_summaries.db"
-        overrides_path = self.base / "agy_overrides.json"
-
-        conn = sqlite3.connect(str(db_path))
-        conn.execute(
-            """
-            CREATE TABLE conversation_summaries (
-                conversation_id TEXT PRIMARY KEY,
-                title TEXT NOT NULL DEFAULT "",
-                preview TEXT NOT NULL DEFAULT ""
-            )
-            """
-        )
-        conn.execute(
-            "INSERT INTO conversation_summaries (conversation_id, title, preview) VALUES (?, ?, ?)",
-            (cid_db, "AGY Original SQLite Title", "Preview text"),
-        )
-        conn.commit()
-        conn.close()
-
-        # 1. Read from conversation_summaries.db
-        self.assertEqual(
-            providers.read_native_title("agy", cid_db, str(db_path), overrides_path=str(overrides_path)),
-            "AGY Original SQLite Title",
-        )
-
-        # 2. Write new title -> updates both title_overrides.json and conversation_summaries.db
-        wres = providers.write_native_title(
-            "agy",
-            cid_db,
-            str(db_path),
-            "AGY Renamed Kernel Task",
-            overrides_path=str(overrides_path),
-        )
-        self.assertTrue(wres["ok"])
-        self.assertTrue(wres["native_updated"])
-        self.assertEqual(
-            providers.read_native_title("agy", cid_db, str(db_path), overrides_path=str(overrides_path)),
-            "AGY Renamed Kernel Task",
-        )
-
-        conn = sqlite3.connect(str(db_path))
-        db_row = conn.execute(
-            "SELECT title FROM conversation_summaries WHERE conversation_id = ?",
-            (cid_db,),
-        ).fetchone()
-        conn.close()
-        self.assertEqual(db_row[0], "AGY Renamed Kernel Task")
-
-        # 3. Read from brain/<cid> transcript when not in SQLite
-        brain_logs = agy_root / "brain" / cid_brain / ".system_generated" / "logs"
-        brain_logs.mkdir(parents=True, exist_ok=True)
-        tx_file = brain_logs / "transcript.jsonl"
-        tx_file.write_text(
-            json.dumps(
-                {
-                    "step_index": 0,
-                    "type": "USER_INPUT",
-                    "content": "<USER_REQUEST>Build MixHub modular subpackages</USER_REQUEST>",
-                },
-                ensure_ascii=False,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        self.assertEqual(
-            providers.read_native_title(
-                "agy", cid_brain, str(agy_root / "brain" / cid_brain), overrides_path=str(overrides_path)
-            ),
-            "Build MixHub modular subpackages",
-        )
-
-    def test_codex_native_title_read_and_write_sync(self) -> None:
-        sid = "019a1234-5678-7abc-def0-123456789abc"
-        rollout_path = self.base / f"rollout-2026-10-24-{sid}.jsonl"
-        overrides_path = self.base / "codex_overrides.json"
-        rows = [
-            {
-                "type": "session_meta",
-                "payload": {"id": sid, "cwd": str(self.workspace)},
-            },
-            {
-                "type": "response_item",
-                "payload": {
-                    "type": "message",
-                    "role": "user",
-                    "content": [{"type": "input_text", "text": "# AGENTS.md instructions for repo"}],
-                },
-            },
-            {
-                "type": "response_item",
-                "payload": {
-                    "type": "message",
-                    "role": "user",
-                    "content": [{"type": "input_text", "text": "Fix Codex writer lock handoff"}],
-                },
-            },
-        ]
-        rollout_path.write_text(
-            "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
-            encoding="utf-8",
-        )
-
-        # 1. Reads first real user prompt (skipping # AGENTS.md envelope)
-        self.assertEqual(
-            providers.read_native_title("codex", sid, str(rollout_path), overrides_path=str(overrides_path)),
-            "Fix Codex writer lock handoff",
-        )
-
-        # 2. Write new title -> updates title_overrides.json and returns updated title on read
-        wres = providers.write_native_title(
-            "codex",
-            sid,
-            str(rollout_path),
-            "Codex Lock Release & Relay",
-            overrides_path=str(overrides_path),
-        )
-        self.assertTrue(wres["ok"])
-        self.assertEqual(
-            providers.read_native_title("codex", sid, str(rollout_path), overrides_path=str(overrides_path)),
-            "Codex Lock Release & Relay",
-        )
-
     def test_mixhub_modular_subpackages_import_and_core_symbols(self) -> None:
         import mixhub
         import mixhub.channels
         import mixhub.core
         import mixhub.handoff
-        import mixhub.providers
 
         # 1. mixhub.core: 5-state machine
         self.assertEqual(
@@ -442,12 +251,7 @@ class WorkspaceTrustAndNativeTitleTests(unittest.TestCase):
             mixhub.core.SessionState.HIBERNATED,
         )
 
-        # 2. mixhub.providers: trust + title sync
-        self.assertIs(mixhub.providers.ensure_workspace_trusted, rules_sync.ensure_workspace_trusted)
-        self.assertIs(mixhub.providers.read_native_title, providers.read_native_title)
-        self.assertIs(mixhub.providers.write_native_title, providers.write_native_title)
-
-        # 3. mixhub.handoff: relay helpers
+        # 2. mixhub.handoff: relay helpers
         redacted = mixhub.handoff.redact_secrets("token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")
         self.assertIsInstance(redacted, str)
         self.assertNotIn("sk-ant-api03", redacted)
@@ -461,7 +265,7 @@ class WorkspaceTrustAndNativeTitleTests(unittest.TestCase):
         )
         self.assertGreater(mixhub.handoff.estimate_tokens("hello world"), 0)
 
-        # 4. mixhub.channels: mobile card
+        # 3. mixhub.channels: mobile card
         card = mixhub.channels.format_mobile_card("Auth Task", "All tests passed")
         self.assertIn("Auth Task", card)
         # 5. cursor math lives with the agy PTY filter

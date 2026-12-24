@@ -1,16 +1,13 @@
 """Session lifecycle: hibernate, close, idle GC of resident processes, and storage slimming."""
 from __future__ import annotations
 
-import glob
-import json
 import os
 import signal
 import subprocess
 import time
 
 from mixhub.hub.shell import _DEFAULT_RUN, run
-from mixhub.hub.util import read_json, stamp
-from mixhub.i18n import t
+from mixhub.hub.util import read_json
 from mixhub.proc.guard import inspect_live_process, safe_kill_process, verify_process_identity
 
 

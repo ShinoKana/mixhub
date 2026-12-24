@@ -10,12 +10,6 @@ except ImportError:  # Windows without windows-curses installed
 from mixhub.core.textwidth import clean_single_line, disp_trunc, disp_width
 from mixhub.tui.badges import agent_badge_and_pair
 from mixhub.tui.core.style import (
-    P_AGENT_AGY,
-    P_AGENT_AGY_SEL,
-    P_AGENT_CLAUDE,
-    P_AGENT_CLAUDE_SEL,
-    P_AGENT_CODEX,
-    P_AGENT_CODEX_SEL,
     P_BORDER,
     P_DIM,
     P_ERR,

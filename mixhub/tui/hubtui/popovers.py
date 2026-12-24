@@ -25,7 +25,7 @@ from mixhub.tui.core.style import (
     P_UNSEL,
     P_USER_BOX,
 )
-from mixhub.tui.widgets import (
+from mixhub.tui.widgets.popover import (
     draw_popover_card_to_stdscr,
     popover_card_x,
     relay_to_card_y,

@@ -35,7 +35,6 @@ import mixhub.channels.config
 import mixhub.channels.telegram
 import mixhub.handoff
 import mixhub.providers
-import mixhub.providers.preferences
 import providers
 import rules_sync
 
@@ -306,54 +305,8 @@ class OpenSourceDesensitizeAndCCDSTests(unittest.TestCase):
         self.assertFalse(res_nested["trusted"])
         self.assertEqual(res_nested.get("reason"), "untrusted_root")
 
-    def test_detect_claude_subprovider_and_build_cc_ds_launch_cmd(self) -> None:
-        # 1. Detect from JSONL file with `message.model = "deepseek-chat"` / `"deepseek-reasoner"`
-        ds_jsonl = self.base / "cc_ds_session.jsonl"
-        ds_jsonl.write_text(
-            json.dumps(
-                {
-                    "type": "assistant",
-                    "message": {
-                        "model": "deepseek-reasoner",
-                        "role": "assistant",
-                        "content": [{"type": "text", "text": "DeepSeek reasoning inside Claude Code"}],
-                    },
-                }
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        self.assertEqual(providers.detect_claude_subprovider(ds_jsonl), "CC·DS")
-        self.assertEqual(mixhub.providers.detect_claude_subprovider({"path": str(ds_jsonl)}), "CC·DS")
-
-        # 2. Detect from `ANTHROPIC_BASE_URL` environment or metadata dict
-        self.assertEqual(
-            providers.detect_claude_subprovider(
-                {"tool": "claude"},
-                env={"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"},
-            ),
-            "CC·DS",
-        )
-
-        # 3. Standard Anthropic Claude session returns `"Claude"`
-        std_jsonl = self.base / "std_claude.jsonl"
-        std_jsonl.write_text(
-            json.dumps(
-                {
-                    "type": "assistant",
-                    "message": {
-                        "model": "claude-opus-5-5",
-                        "role": "assistant",
-                        "content": [{"type": "text", "text": "Standard Claude"}],
-                    },
-                }
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        self.assertEqual(providers.detect_claude_subprovider(std_jsonl), "Claude")
-
-        # 4. `build_cc_ds_launch_cmd` shares `~/.claude` and supports `--resume <id> --fork-session`
+    def test_build_cc_ds_launch_cmd(self) -> None:
+        # Shares `~/.claude` and supports `--resume <id> --fork-session`
         cmd = providers.build_cc_ds_launch_cmd(
             "sess-1234",
             cwd="/tmp/work",
@@ -463,7 +416,6 @@ class OpenSourceDesensitizeAndCCDSTests(unittest.TestCase):
 
         import mixhub.core.prefs
         for mod, loader, default_name in (
-            (mixhub.core.prefs, providers.load_provider_preferences, "PREFERENCES_PATH"),
             (mixhub.core.prefs, channels.load_hub_preferences, "PREFERENCES_PATH"),
         ):
             with patch.dict(os.environ, {}, clear=False):

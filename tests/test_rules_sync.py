@@ -25,7 +25,7 @@ def _snap(path: Path) -> tuple[int, int, int, str]:
     return st.st_mtime_ns, st.st_ino, st.st_size, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-class RulesSyncReadOnlyAndDeepSeekTimeoutTests(unittest.TestCase):
+class RulesSyncReadOnlyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
@@ -159,16 +159,6 @@ class RulesSyncReadOnlyAndDeepSeekTimeoutTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             sync_rules(str(self.proj), state_dir=self.state, source="claude")
         self.assertEqual(_snap(self.proj / "CLAUDE.md"), before)
-
-    def test_cc_deepseek_api_timeout_ms_600000(self) -> None:
-        p = providers.HARNESS_BRAIN_PRESETS["cc-deepseek"]
-        env = p["launch_env_builder"](p, "sk-test", "")
-        self.assertEqual(env["API_TIMEOUT_MS"], "600000")
-        self.assertEqual(env["ANTHROPIC_BASE_URL"], "https://api.deepseek.com/anthropic")
-        self.assertEqual(env["ANTHROPIC_MODEL"], "deepseek-chat")
-
-        p_kimi = providers.HARNESS_BRAIN_PRESETS["cc-kimi"]
-        self.assertNotIn("API_TIMEOUT_MS", p_kimi["launch_env_builder"](p_kimi, "k", ""))
 
 
 if __name__ == "__main__":

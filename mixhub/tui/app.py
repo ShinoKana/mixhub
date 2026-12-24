@@ -23,7 +23,6 @@ from mixhub.tui import caffeinate as _caffeinate
 from mixhub.tui import paths as _paths
 from mixhub.tui import quota as _quota
 from mixhub.tui import selection as _selection
-from mixhub.tui.core import DEFAULT_THEME, HitMap, InputDecoder, Theme
 from mixhub.tui.hubtui.actions import SessionActionsMixin
 from mixhub.tui.hubtui.attention import AttentionMixin
 from mixhub.tui.hubtui.colors import ColorsMixin
@@ -44,7 +43,6 @@ from mixhub.tui.hubtui.selection_sync import SelectionSyncMixin
 from mixhub.tui.hubtui.sidebar import SidebarListMixin
 from mixhub.tui.hubtui.wordmark_row import WordmarkRowMixin
 from mixhub.core.prefs import preferences_path
-from mixhub.tui.widgets import PopoverManager
 from mixhub.tui.widgets.wordmark import Wordmark
 
 
@@ -154,12 +152,7 @@ class HubTUI(
         self.toast_dismissed_permanently: bool = False
         self.toast_feedback: str = ""
         self._seen_state = self._load_seen_state()
-        # Modular TUI primitives (TmuxGateway, Theme, HitMap, PopoverManager, InputDecoder)
         self.tmux: TmuxGateway = DEFAULT_TMUX_GATEWAY
-        self.theme: Theme = DEFAULT_THEME
-        self.hitmap: HitMap = HitMap()
-        self.popover_manager: PopoverManager = PopoverManager(on_focus_request=self._focus_sidebar_pane_async)
-        self.input_decoder: InputDecoder = InputDecoder()
         # Top-left `mixhub` wordmark micro-interaction (0 token, mouse only, 0 wakeups while static)
         self.wordmark = Wordmark(prefs_path=os.path.join(self.state_root, "Preferences")
                                 if self._isolated_state else preferences_path())
@@ -289,7 +282,7 @@ def main():
                 env_nt = dict(os.environ)
                 env_nt.pop("TMUX", None)
                 w_out = subprocess.run(
-                    ["tmux", "-L", "hubpool", "display-message", "-p", "-t", "pool", "#{window_name}"],
+                    ["tmux", "-L", "audpool", "display-message", "-p", "-t", "pool", "#{window_name}"],
                     capture_output=True, text=True, env=env_nt
                 ).stdout.strip()
                 if w_out.startswith("w-"):
