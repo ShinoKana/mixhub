@@ -196,7 +196,7 @@ def is_temp_session(s: dict) -> bool:
         if (not path or not os.path.isfile(path) or msg_cnt == 0) and not s.get("hibernatedAt"):
             return True
     # Codex thread with no rollout `.jsonl` on disk: nothing to preview or resume unless it is live / hibernated.
-    if s.get("tool") == "codex" and (not s.get("path") or not os.path.isfile(s["path"])) \
+    if s.get("tool") == "codex" and not s.get("compressedPath") and (not s.get("path") or not os.path.isfile(s["path"])) \
             and not s.get("isLive") and not s.get("hibernatedAt") and not s.get("hibernatedByHub"):
         return True
     return False

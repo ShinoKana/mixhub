@@ -36,6 +36,7 @@ from mixhub.hub.transcript import (
     entries,
     json_rows,
     sample_rows,
+    zst_tail_rows,
 )
 from mixhub.hub.util import _db_file_sig, read_json, stamp
 
@@ -369,6 +370,8 @@ class TranscriptMixin:
         if session.get("tool") == "opencode":
             return list(self.transcript(session)), False
         path = session.get("path")
+        if not path and session.get("compressedPath"):
+            return list(entries(zst_tail_rows(session["compressedPath"]), session["tool"], False)), True
         if not path or not os.path.isfile(path):
             return [], False
         try:

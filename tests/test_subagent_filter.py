@@ -1,6 +1,8 @@
 """Codex ghost rows: state_*.sqlite / session_index.jsonl entries whose rollout `.jsonl` was deleted."""
 import json
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -101,6 +103,22 @@ class CodexGhostFilterTest(unittest.TestCase):
         self.assertEqual(s["path"], str(archived))
         self.assertTrue(s["hasTranscript"])
         self.assertIn(ARCH, self.listed_ids())
+
+    def test_rollout_codex_compressed_is_kept_and_can_be_previewed(self):
+        # Codex compresses old rollouts to `.jsonl.zst` in place; the state DB keeps the `.jsonl` name.
+        path = self.write_rollout(self.rollout(REAL), REAL, "old codex question")
+        packed = Path(str(path) + ".zst")
+        if shutil.which("zstd"):
+            subprocess.run(["zstd", "-q", "--rm", str(path), "-o", str(packed)], check=True)
+        else:
+            path.rename(packed)
+        self.make_db([(REAL, "被压缩的会话", str(path))])
+        s = self.rescan()["codex:" + REAL]
+        self.assertFalse(s["isTemp"])
+        self.assertIn(REAL, self.listed_ids())
+        if shutil.which("zstd"):
+            rows, _ = self.hub.transcript_window(s)
+            self.assertIn("old codex question", json.dumps(rows, ensure_ascii=False))
 
     def test_deleted_rollout_alive_in_tmux_window_is_kept(self):
         self.make_db([(GHOST, "窗口里还活着", str(self.rollout(GHOST)))])

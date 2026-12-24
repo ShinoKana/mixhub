@@ -248,6 +248,8 @@ class ListingMixin:
                              model=row.get("model"), reasoningEffort=row.get("reasoning_effort"))
                     if row.get("rollout_path") and os.path.isfile(row["rollout_path"]):
                         s["path"] = row["rollout_path"]
+                    elif row.get("rollout_path") and os.path.isfile(row["rollout_path"] + ".zst"):
+                        s["compressedPath"] = row["rollout_path"] + ".zst"
                     break
             if not found or not s.get("sourceTitle") or not s.get("path"):
                 matches = {}

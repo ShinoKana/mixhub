@@ -3,9 +3,12 @@ classification (`ball_in_model` / `awaiting_user` / `done_idle`).
 """
 from __future__ import annotations
 
+import collections
 import json
 import os
 import re
+import shutil
+import subprocess
 
 from mixhub.hub.constants import HEAD_BYTES, TAIL_BYTES
 from mixhub.hub.schema import claude_is_synthetic_user, PROVIDER_SCHEMA_ADAPTERS
@@ -23,6 +26,23 @@ def json_rows(path):
                     yield row
             except (ValueError, UnicodeError):
                 continue  # Partially written live records must not break the reader.
+
+
+ZST_PREVIEW_MAX_BYTES = 8 * 1024 * 1024
+
+
+def zst_tail_rows(path, last=400) -> list[dict]:
+    """The last rows of a rollout Codex compressed, for the preview. Needs the `zstd` command; without it, or for a file
+    big enough to stall the preview, nothing."""
+    exe = shutil.which("zstd")
+    try:
+        if not exe or os.path.getsize(path) > ZST_PREVIEW_MAX_BYTES:
+            return []
+        with subprocess.Popen([exe, "-dcq", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+            tail = collections.deque(p.stdout, maxlen=last)
+    except OSError:
+        return []
+    return _parse_json_lines(b"".join(tail))
 
 
 def _parse_json_lines(chunk: bytes) -> list[dict]:

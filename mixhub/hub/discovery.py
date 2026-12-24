@@ -627,6 +627,10 @@ class DiscoveryMixin:
                     s["path"] = resolved_path
                     known_codex_paths.add(resolved_path)
                     codex_ghost_sids.discard(rid)
+                elif path and not row_is_auto and os.path.isfile(path + ".zst"):
+                    # Codex compresses old rollouts in place; `codex resume` still opens them
+                    s["compressedPath"] = path + ".zst"
+                    codex_ghost_sids.discard(rid)
                 elif path:
                     codex_ghost_sids.add(rid)
                 else:
