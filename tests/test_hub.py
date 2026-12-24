@@ -3501,6 +3501,25 @@ class HomeShellTest(unittest.TestCase):
         self.assertIsNone(foreground_agent(ps("codex exec fix it")))
         self.assertIsNone(foreground_agent(ps("claude", fg=False) + ps("vim")))
 
+    def test_folder_of_an_agent_that_starts_while_we_look(self):
+        """`cd proj && claude` typed between the two looks: the folder is read after the agent is seen, not before."""
+        from mixhub.tmux import home_shell
+
+        cwd = ["/old"]
+
+        def fake_tmux(socket, *args):
+            fmt = args[-1]
+            out = (fmt.replace("#{pane_id}", "%1").replace("#{pane_tty}", "/dev/ttys9").replace("#{pane_current_path}", cwd[0])
+                   .replace(f"#{{{home_shell.ADOPTED_OPT}}}", "").replace("#{pane_start_command}", home_shell.HOME_SHELL_MARK))
+            return subprocess.CompletedProcess(args, 0, out + "\n", "")
+
+        def agent_starts(tty):
+            cwd[0] = "/old/proj"
+            return "claude"
+
+        with patch.object(home_shell, "_tmux", fake_tmux), patch.object(home_shell, "_tty_agent", agent_starts):
+            self.assertEqual(home_shell.home_shell_agent("s"), ("%1", "claude", "/old/proj"))
+
     def test_agent_started_in_the_shell_moves_out_and_home_gets_a_fresh_shell(self):
         import tui
         from mixhub.tmux.home_shell import adopt_home_shell_pane, finished_adopted_windows, home_shell_agent

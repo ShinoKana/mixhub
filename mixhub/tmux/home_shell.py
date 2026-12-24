@@ -98,12 +98,16 @@ def home_shell_agent(socket: str = "hubpool") -> tuple[str, str, str] | None:
     """`(pane_id, tool, cwd)` when an agent was started from the Home shell and is running there, else None."""
     try:
         rows = _tmux(socket, "list-panes", "-a", "-F",
-                     f"#{{pane_id}}\t#{{pane_tty}}\t#{{pane_current_path}}\t#{{{ADOPTED_OPT}}}\t#{{pane_start_command}}")
+                     f"#{{pane_id}}\t#{{pane_tty}}\t#{{{ADOPTED_OPT}}}\t#{{pane_start_command}}")
         for r in rows.stdout.splitlines():
-            pane, tty, cwd, adopted, start = (r.split("\t", 4) + [""] * 5)[:5]
+            pane, tty, adopted, start = (r.split("\t", 3) + [""] * 4)[:4]
             if HOME_SHELL_MARK in start and not adopted:
                 tool = _tty_agent(tty)
-                return (pane, tool, cwd) if tool else None
+                if not tool:
+                    return None
+                # Read after the agent was seen: before it, `cd proj && claude` may not have reached proj yet
+                cwd = _tmux(socket, "display-message", "-p", "-t", pane, "#{pane_current_path}").stdout.rstrip("\n")
+                return pane, tool, cwd
     except (OSError, subprocess.SubprocessError):
         pass
     return None
