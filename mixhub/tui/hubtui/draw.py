@@ -32,8 +32,7 @@ from mixhub.tui.core.style import (
     P_DONE,
     P_HOVER,
     P_HOVER_DIM,
-    P_MACHINE_1,
-    P_MACHINE_2,
+    P_MACHINE,
     P_META,
     P_STAT_LBL,
     P_STAT_T3,
@@ -323,10 +322,7 @@ class DrawMixin:
             # Blank every list row first: no leftover cell / half CJK wide char from the previous frame bleeds through
             row_blank = " " * max(1, left_w - 1)
             peer_names = [p["name"] for p in self._peer_cfg()]
-            own_machine = self.own_machine_name() if peer_names else ""
-            tags = machine_tags([own_machine, *peer_names]) if peer_names else {}
-            # By name, not by "here / there": a machine keeps its colour whichever sidebar shows it
-            tag_pairs = {tags[n]: (P_MACHINE_1, P_MACHINE_2)[i % 2] for i, n in enumerate(sorted(tags))}
+            tags = machine_tags([self.own_machine_name(), *peer_names]) if peer_names else {}
             for ry in range(list_top, list_bottom):
                 try:
                     self.stdscr.addstr(ry, 0, row_blank, curses.color_pair(P_UNSEL))
@@ -374,9 +370,9 @@ class DrawMixin:
                 is_wait = (not is_working_now) and s_state in ("wait_input", "wait")
                 is_unread = False if (is_sel or is_working_now) else self.is_session_unread(s)
                 row_layout_fn = render_sidebar_row_cells if is_legacy_single_mock else layout_sidebar_row_32
-                machine = (s["_peer"]["name"] if s.get("_peer") else self.moved_peer_of(s)) or own_machine
+                machine = s["_peer"]["name"] if s.get("_peer") else self.moved_peer_of(s)
                 cells = row_layout_fn(s, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
-                if machine:  # with a second machine, every row says which one its session is on
+                if machine:  # only a session on another machine says where it is
                     cells = with_machine(cells, str(s.get("title") or ""), tags.get(machine, machine))
                 if (is_sel or is_hov) and not is_legacy_single_mock:
                     cells = with_rss(cells, str(s.get("title") or ""), rss_label(s))  # memory of the row being looked at
@@ -439,7 +435,7 @@ class DrawMixin:
                     if cells.get("rss_label"):
                         self.stdscr.addstr(ry, cells["rss_x"], cells["rss_label"], curses.color_pair(P_META))
                     if cells.get("machine"):
-                        self.stdscr.addstr(ry, cells["machine_x"], cells["machine"], curses.color_pair(tag_pairs.get(cells["machine"], P_META)))
+                        self.stdscr.addstr(ry, cells["machine_x"], cells["machine"], curses.color_pair(P_MACHINE))
                     age_x = cells["age_x"]
                     is_pinned = bool(s.get("pinned"))
                     if show_row_actions:

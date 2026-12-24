@@ -101,7 +101,7 @@ class PeersTuiTest(unittest.TestCase):
         self.assertTrue(all(app.sessions[r["idx"]] is r["session"] for r in rows if r["kind"] == "session"))
         texts = self.drawn_texts(app)
         tags = [t for t in texts if t in ("R", "L")]
-        self.assertEqual(tags, ["R", "L", "R", "L", "R", "L"])  # one letter per row: the machine the session is on
+        self.assertEqual(tags, ["R", "R", "R"])  # only rows of the other machine carry a letter
         for line in app.stdscr.addstr.call_args_list:
             a = line.args
             if isinstance(a[2], str):
