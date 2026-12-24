@@ -139,6 +139,12 @@ class SleepBlockersMixin:
                     a = str(raw_a or "").strip()
                     if not a or a.startswith("-"):
                         continue
+                    if a.startswith(("/", "~", ".")):
+                        # A path is the server's own only when it is a script; a folder is what the server works on
+                        script = os.path.expanduser(a)
+                        if os.path.isfile(script):
+                            tokens.add(script.lower())
+                        continue
                     pkg = a.split("@", 1)[0] if not a.startswith("@") else ("@" + a[1:].split("@", 1)[0])
                     pkg_base = os.path.basename(pkg)
                     if pkg_base.lower() not in self._GENERIC_MCP_RUNNERS and len(pkg_base) >= 4:
@@ -533,11 +539,13 @@ class SleepBlockersMixin:
                     bg_bash.clear()
                     monitors.clear()
             if rtype == "user":
-                wakeups.clear()
                 msg = row.get("message") if isinstance(row.get("message"), dict) else {}
                 content = msg.get("content", [])
                 if isinstance(content, str):
                     content = [{"type": "text", "text": content}]
+                results = any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content or ())
+                if not results and "<task-notification>" not in raw_str:
+                    wakeups.clear()  # a new prompt, the wakeup's own included; tool results leave it pending
                 tur = row.get("toolUseResult") if isinstance(row.get("toolUseResult"), dict) else {}
                 for b in (content if isinstance(content, list) else []):
                     if not isinstance(b, dict):
@@ -590,8 +598,10 @@ class SleepBlockersMixin:
                         elif tname == "ScheduleWakeup":
                             delay_s = self._clean_tool_arg_float(tinp.get("delaySeconds"))
                             c_ts = stamp(row.get("timestamp") or row.get("created_at"))
-                            if delay_s is not None:
-                                wakeups.append((c_ts, delay_s))
+                            if self._clean_tool_arg_bool(tinp.get("stop")):
+                                wakeups.clear()
+                            elif delay_s is not None:
+                                wakeups = [(c_ts, delay_s)]  # a new one replaces the one before
 
         blockers: list[str] = []
         if bg_bash:

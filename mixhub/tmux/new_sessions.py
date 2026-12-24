@@ -12,11 +12,11 @@ import subprocess
 import time
 
 from mixhub.core.textwidth import disp_trunc
-from mixhub.tmux.onexit import handle_cli_on_exit
+from mixhub.tmux.onexit import EXIT_UNKNOWN, handle_cli_on_exit
 from mixhub.tmux.pool import _HUBPOOL_WINS_CACHE
 from mixhub.tmux.session_state import _remove_from_working_set_file
 from mixhub.tui import selection as _selection
-from mixhub.tui.drafts import _PROMPT_PLACEHOLDERS
+from mixhub.tui.composer import composer_text
 
 _NEW_HUBPOOL_SESSIONS: dict[str, dict] = {}
 _NEW_WIN_RE = re.compile(r"^w-(claude|agy|codex|deepseek|opencode)-(new-\d+)$")
@@ -26,10 +26,44 @@ _NEW_WIN_RE = re.compile(r"^w-(claude|agy|codex|deepseek|opencode)-(new-\d+)$")
 _SENT_DETECTABLE = ("claude", "deepseek", "agy", "codex")
 
 
+def _windows_by_tty() -> dict[str, str]:
+    env = dict(os.environ)
+    env.pop("TMUX", None)
+    try:
+        res = subprocess.run(["tmux", "-L", "hubpool", "list-panes", "-a", "-F", "#{pane_tty}\t#{window_name}"],
+                             capture_output=True, text=True, env=env, timeout=0.6)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    rows = res.stdout.splitlines() if isinstance(res.stdout, str) else []
+    pairs = (row.partition("\t") for row in rows)
+    return {tty.removeprefix("/dev/"): wname for tty, _, wname in pairs if tty and wname}
+
+
+def match_new_windows(new_rows: list[dict], candidates: list[dict]) -> dict[str, dict]:
+    """`{new-N id: session}` for the new windows whose agent now has a session on record. The terminal an agent runs
+    on tells whose window it is; the time alone mixes up two windows opened one after the other. When terminals can't
+    be told, only a sole window with a sole candidate is matched, and the rest wait."""
+    if not new_rows or not candidates:
+        return {}
+    windows = _windows_by_tty()
+    if not windows:
+        pairs = [(row, [c for c in candidates if c.get("tool") == row.get("tool")]) for row in new_rows]
+        tools = [row.get("tool") for row in new_rows]
+        return {row["id"]: found[0] for row, found in pairs
+                if len(found) == 1 and tools.count(row.get("tool")) == 1}
+    by_window = {windows.get(str(p.get("tty") or "").removeprefix("/dev/")): c
+                 for c in candidates for p in c.get("processes") or [] if p.get("resident")}
+    found = {row["id"]: by_window.get(row["hubpoolWindow"]) for row in new_rows}
+    return {new_id: s for new_id, s in found.items() if s}
+
+
 def _new_window_in_use(wname: str, tool: str) -> bool:
-    """Whether an empty-draft new window still holds something: a conversation already started (the box empties when
-    the first message is sent), or, for agents where that can't be seen, any draft ever typed. Raises when unknown."""
-    if tool not in _SENT_DETECTABLE and (_NEW_HUBPOOL_SESSIONS.get(wname) or {}).get("everDraft"):
+    """Whether a new window whose box is empty must stay open: it is marked `@mixhub_adopted` (opened in the background,
+    where it waits for its first message, or moved out of the Home shell, where whatever the user ran is theirs to
+    close), a conversation already started (the box empties when the first message is sent), or, for agents where that
+    can't be seen, anything was ever typed. Raises when unknown."""
+    known = _NEW_HUBPOOL_SESSIONS.get(wname) or {}
+    if known.get("adopted") or (tool not in _SENT_DETECTABLE and known.get("everDraft")):
         return True
     return _new_window_conversation_started(wname, tool)
 
@@ -182,11 +216,8 @@ def _make_new_hubpool_session_dict(tool: str, sid: str, wname: str, cwd: str | N
 
 
 def _inspect_new_hubpool_window_draft(wname: str) -> str:
-    """Read the native input box at the bottom composer region only, excluding ANSI-styled placeholder suggestions.
-
-    Capture failures propagate so callers never mistake an unreadable pane for an
-    empty draft and close it.
-    """
+    """The draft in a new window's input box. Raises when it can't be read, so callers never mistake that for an empty
+    box and close the window."""
     env = dict(os.environ)
     env.pop("TMUX", None)
     res = subprocess.run(
@@ -195,41 +226,10 @@ def _inspect_new_hubpool_window_draft(wname: str) -> str:
     )
     if res.returncode:
         raise RuntimeError("Unable to inspect new session pane")
-    raw = res.stdout
-    # Dim spans are placeholders, except a dim rule (agy's), which bounds the draft; a span ends at its reset or the
-    # line end, since agy resets its rule's color only on the next line.
-    raw = re.sub(r"\x1b\[(?:(?:0;)?2|90|38;5;23[89]|38;5;24[0-6])m([^\x1b\n]*)(?:\x1b\[[0-9;]*m)?",
-                 lambda m: m.group(1) if "───" in m.group(1) else "", raw)
-    raw = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
-    lines = [ln for ln in raw.splitlines() if ln.strip()]
-    # agy's mode hint (`Auto mode: ... (shift+tab to cycle)`) sits in an empty composer, in a color the dim rule misses
-    chrome = re.compile(r"\? for shortcuts|esc to dismiss|press up to edit|context left|for shortcuts|auto mode on"
-                        r"|shift\+tab to cycle", re.I)
-    tail = lines[-8:]
-    for idx in range(len(tail) - 1, -1, -1):
-        line = tail[idx].strip().strip("│┃").strip()
-        if line in (">", "❯", "›"):
-            return ""
-        prompt = re.match(r"^[>❯›](?:\s+|\xa0)(.*)", line)
-        if not prompt:
-            continue
-        draft_lines = []
-        first = prompt.group(1).strip()
-        if not first or chrome.search(first):
-            return ""
-        low = first.lower()
-        if any(ph in low for ph in _PROMPT_PLACEHOLDERS):
-            return ""
-        draft_lines.append(first)
-        for continuation in tail[idx + 1:]:
-            text = continuation.strip().strip("│┃").strip()
-            if not text or "───" in text or chrome.search(text):
-                break
-            if not continuation[:1].isspace():
-                break
-            draft_lines.append(text)
-        return "\n".join(draft_lines).strip()
-    return ""
+    text = composer_text(res.stdout)
+    if text is None:
+        raise RuntimeError("No input box to be seen in the new session pane")
+    return text
 
 
 def _collect_live_new_hubpool_sessions(allow_probe: bool = False) -> list[dict]:
@@ -276,7 +276,7 @@ def _collect_live_new_hubpool_sessions(allow_probe: bool = False) -> list[dict]:
                                     m_hdr.group(1).strip("'\""),
                                     m_hdr.group(2).strip("'\""),
                                     w,
-                                    0,
+                                    EXIT_UNKNOWN,
                                 )
                                 _NEW_HUBPOOL_SESSIONS.pop(w, None)
                                 continue
@@ -291,6 +291,7 @@ def _collect_live_new_hubpool_sessions(allow_probe: bool = False) -> list[dict]:
                             _NEW_HUBPOOL_SESSIONS[w] = _make_new_hubpool_session_dict(
                                 m_new.group(1), new_id, w, cwd=win_cwd or None, created_ts=created_ts)
                         existing = _NEW_HUBPOOL_SESSIONS[w]
+                        existing["adopted"] = len(parts) > 4 and bool(parts[4].strip())
                         if win_cwd and existing.get("cwd") != win_cwd:
                             # Registered from its window name alone (a selection handed over by another pane)
                             existing["cwd"] = win_cwd
@@ -302,9 +303,7 @@ def _collect_live_new_hubpool_sessions(allow_probe: bool = False) -> list[dict]:
                             continue
                         if draft_text:
                             existing["everDraft"] = True
-                        # Moved out of the Home shell: whatever the user ran there (a resume, say) is theirs to close
-                        adopted = len(parts) > 4 and bool(parts[4].strip())
-                        if not draft_text and not win_is_active and active_sel_id != new_id and not adopted:
+                        if not draft_text and not win_is_active and active_sel_id != new_id:
                             # A sent message empties the draft box too: only a window whose agent has no conversation
                             # yet is abandoned. Unknown counts as in use.
                             try:

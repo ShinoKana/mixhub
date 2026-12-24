@@ -339,7 +339,8 @@ def activate_session_in_hubpool(
     if draft:
         _diag.log_tui_diag("draft_restored", session_id=str(s.get("id", "")), wname=wname, chars=len(draft))
         subprocess.run(
-            ["tmux", "-L", "hubpool", "send-keys", "-t", f"pool:{wname}", "-l", "--", draft],
+            ["tmux", "-L", "hubpool", "send-keys", "-t", f"pool:{wname}", "-l", "--",
+             draft.replace("\n", " ") if s.get("tool") == "agy" else draft],  # \n is Ctrl-J: a new line, not a send
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=env,

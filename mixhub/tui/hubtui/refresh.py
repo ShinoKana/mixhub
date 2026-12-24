@@ -9,7 +9,7 @@ import time
 from mixhub.tmux import new_sessions as _new_sessions
 from mixhub.tmux import pool as _pool
 from mixhub.tmux.commands import _header_cmd, hubpool_win_name
-from mixhub.tmux.new_sessions import _NEW_HUBPOOL_SESSIONS
+from mixhub.tmux.new_sessions import _NEW_HUBPOOL_SESSIONS, match_new_windows
 from mixhub.tmux.pool import follow_opencode_tab
 from mixhub.tmux.session_state import _record_promoted_new_session, _update_working_set_file
 from mixhub.tui import diag as _diag
@@ -94,23 +94,20 @@ class RefreshMixin:
         promoted_map: dict[tuple[str, str], dict] = {}
         if live_new_list:
             remaining_new = []
+            recorded = [
+                item for item in fresh
+                if not str(item.get("id", "")).startswith("new-")
+                and item.get("isLive")
+                and int(item.get("messageCount") or item.get("stepCount") or 0) <= 2
+                and any(p.get("resident") for p in (item.get("processes") or []))
+                and _pool.find_hubpool_window_for_session(item["id"], allow_probe=False) is None
+            ]
+            matched = match_new_windows(live_new_list, recorded)
             for ns in live_new_list:
                 ns_tool = ns.get("tool")
-                ns_ts = float(ns.get("updatedAt") or 0.0)
                 new_wname = str(ns.get("hubpoolWindow") or f"w-{ns_tool}-{ns['id']}")
-                candidates = [
-                    item for item in fresh
-                    if item.get("tool") == ns_tool
-                    and not str(item.get("id", "")).startswith("new-")
-                    and item.get("isLive")
-                    and int(item.get("messageCount") or item.get("stepCount") or 0) <= 2
-                    and float(item.get("updatedAt") or 0.0) >= ns_ts - 0.5
-                    and any(p.get("resident") for p in (item.get("processes") or []))
-                    and _pool.find_hubpool_window_for_session(item["id"], allow_probe=False) is None
-                ]
-                if candidates:
-                    candidates.sort(key=lambda x: float(x.get("updatedAt") or 0.0), reverse=True)
-                    real_s = candidates[0]
+                real_s = matched.get(ns["id"])
+                if real_s:
                     target_wname = hubpool_win_name(real_s)
                     env = dict(os.environ)
                     env.pop("TMUX", None)

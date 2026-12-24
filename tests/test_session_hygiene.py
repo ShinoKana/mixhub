@@ -318,28 +318,41 @@ def test_claude_resumes_from_the_folder_its_transcript_belongs_to(tmp_path):
     assert resume_cwd({"tool": "codex", "id": "s1", "cwd": str(moved)}) == str(moved)
 
 
-def test_claude_quota_going_back_up_in_the_same_window_is_taken_from_a_live_session(tmp_path):
-    """A reset (e.g. a usage reset) raises the remaining share inside the same window. A session that just talked to
-    the API reports it and wins; an idle window re-rendering its old numbers neither lowers it nor looks fresh."""
+def test_the_latest_claude_quota_reading_wins_whichever_window_renders_last(tmp_path):
+    """Every session reports the numbers of its own last reply, at any time: one just prompted or merely redrawn has
+    a fresh transcript and old numbers. The reading from the later reply stays, lower or (a usage reset) higher."""
+    import datetime
+
     from mixhub.providers.statusline import claude_windows, merge_windows
 
-    now = 1_000_000.0
+    now = 1_800_000_000.0
     reset = now + 3 * 86400
-    live_tx, idle_tx = tmp_path / "live.jsonl", tmp_path / "idle.jsonl"
-    live_tx.write_text("{}\n", encoding="utf-8")
-    idle_tx.write_text("{}\n", encoding="utf-8")
-    os.utime(live_tx, (now - 5, now - 5))
-    os.utime(idle_tx, (now - 3600, now - 3600))
 
-    def status(used, tx):
-        return {"transcript_path": str(tx), "rate_limits": {"seven_day": {"used_percentage": used, "resets_at": reset}}}
+    def reading(name, replied_ago, used, subagent_ago=None):
+        def reply(ago):
+            ts = datetime.datetime.fromtimestamp(now - ago, datetime.timezone.utc).isoformat()
+            return json.dumps({"type": "assistant", "timestamp": ts}) + "\n"
+        tx = tmp_path / f"{name}.jsonl"
+        tx.write_text(reply(replied_ago) + json.dumps({"type": "user"}) + "\n", encoding="utf-8")
+        if subagent_ago is not None:
+            sub = tmp_path / name / "subagents" / "agent-1.jsonl"
+            sub.parent.mkdir(parents=True)
+            sub.write_text(reply(subagent_ago), encoding="utf-8")
+        return claude_windows({"transcript_path": str(tx), "rate_limits": {
+            "seven_day": {"used_percentage": used, "resets_at": reset}}}, now)
 
-    old = {"claude-weekly": {"remaining_fraction": 0.38, "reset_time": reset, "observed_at": now - 600, "started": True}}
-    after_reset = merge_windows(old, claude_windows(status(13, live_tx), now))["claude-weekly"]
-    assert after_reset["remaining_fraction"] == 0.87 and after_reset["observed_at"] == now
+    def left(*readings):
+        merged = {}
+        for r in readings:
+            merged = merge_windows(merged, r)
+        return round(merged["claude-weekly"]["remaining_fraction"] * 100)
 
-    stale = merge_windows({"claude-weekly": after_reset}, claude_windows(status(62, idle_tx), now + 30))["claude-weekly"]
-    assert stale["remaining_fraction"] == 0.87 and stale["observed_at"] == now
+    new, old = reading("new", 5, 49), reading("old", 600, 48)
+    assert left(new, old) == left(old, new) == 51
+    assert left(old, reading("reset", 5, 3)) == 97
+    assert left(new, reading("busy", 900, 50, subagent_ago=2)) == 50
+    undated = claude_windows({"rate_limits": {"seven_day": {"used_percentage": 10, "resets_at": reset}}}, now)
+    assert left(new, undated) == 51 and left(undated) == 90
 
 
 def test_a_clearly_newer_claude_quota_observation_wins_in_the_same_window():

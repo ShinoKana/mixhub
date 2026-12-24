@@ -1,11 +1,11 @@
 """End-to-end cross-agent handoff: extract, bundle, launch and notify (`create_handoff`)."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import uuid
 
+from mixhub.core.jsonfile import update_json
 from mixhub.handoff.contract import HANDOFF_MODES, VALID_TARGETS, dump_handoff_yaml
 from mixhub.handoff.text import estimate_tokens
 from mixhub.handoff.extract import extract_handoff_artifacts
@@ -168,27 +168,13 @@ def create_handoff(
         # Persist inherited relay title (`↳ <source_title>`) into MixHub's non-invasive
         # `session_names.json` overlay without polluting native CLI transcript files.
         try:
-            existing_names: dict[str, str] = {}
-            if os.path.isfile(session_names_path):
-                with open(session_names_path, encoding="utf-8") as sn_f:
-                    loaded_sn = json.load(sn_f)
-                if isinstance(loaded_sn, dict):
-                    existing_names = loaded_sn
-            existing_names[f"relay:{bundle_id}"] = relay_title
-            existing_names[f"relay_target:{task_id}"] = relay_title
+            keys = [f"relay:{bundle_id}", f"relay_target:{task_id}"]
             if resolved_target_sid and resolved_target_sid != sid:
-                existing_names[to_session_key] = relay_title
-                existing_names[resolved_target_sid] = relay_title
+                keys += [to_session_key, resolved_target_sid]
             elif to_session_key != f"{src_tool}:{sid}":
-                existing_names[to_session_key] = relay_title
-            sn_tmp = f"{session_names_path}.tmp.{os.getpid()}"
-            with open(sn_tmp, "w", encoding="utf-8") as sn_f:
-                json.dump(existing_names, sn_f, ensure_ascii=False, indent=2)
-                sn_f.write("\n")
-                sn_f.flush()
-                os.fsync(sn_f.fileno())
-            os.replace(sn_tmp, session_names_path)
-        except OSError:
+                keys.append(to_session_key)
+            update_json(session_names_path, lambda names: names.update(dict.fromkeys(keys, relay_title)), indent=2)
+        except (OSError, ValueError):
             pass
 
         state_updates = {

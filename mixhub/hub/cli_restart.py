@@ -79,10 +79,10 @@ def cli_pane(wname: str, run=subprocess.run) -> tuple[str, bool] | None:
     return None
 
 
-def unsent_text(pane_id: str, s: dict, run=subprocess.run) -> str:
-    from mixhub.tui.drafts import extract_unsent_draft_from_pane_text, strip_dim_text
+def unsent_text(pane_id: str, s: dict, run=subprocess.run) -> str | None:
+    from mixhub.tui import drafts
     raw = _tmux(["capture-pane", "-e", "-p", "-t", pane_id], run)
-    return extract_unsent_draft_from_pane_text(strip_dim_text(raw), last_sent_prompt=str(s.get("lastPrompt") or ""))
+    return drafts.unsent_text(raw, last_sent_prompt=str(s.get("lastPrompt") or ""))
 
 
 def check(hub, s: dict, *, viewed: set[str] | None = None, asked: bool = False, now: float | None = None,
@@ -110,7 +110,10 @@ def check(hub, s: dict, *, viewed: set[str] | None = None, asked: bool = False, 
     pane = cli_pane(wname, run)
     if not pane or pane[1]:
         return "no CLI pane"
-    if unsent_text(pane[0], s, run):
+    typed = unsent_text(pane[0], s, run)
+    if typed is None:
+        return "its prompt can't be read"
+    if typed:
         return "unsent text in its prompt"
     return None
 

@@ -13,7 +13,7 @@ import time
 
 from mixhub.hub.schema import codex_state_db_candidates
 from mixhub.tmux.headers import HUB_HDR_ROWS
-from mixhub.tmux.onexit import handle_cli_on_exit
+from mixhub.tmux.onexit import EXIT_UNKNOWN, handle_cli_on_exit
 
 
 class HeaderMixin:
@@ -60,7 +60,7 @@ class HeaderMixin:
                 s = self.current_session()
                 eff_tool = ht_tool or (s.get("tool") if s else "") or "claude"
                 eff_id = ht_id or (s.get("id") if s else "")
-                handle_cli_on_exit(str(eff_tool), str(eff_id), wname, 0)
+                handle_cli_on_exit(str(eff_tool), str(eff_id), wname, EXIT_UNKNOWN)
                 try:
                     curses.endwin()
                 except Exception:

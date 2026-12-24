@@ -114,7 +114,6 @@ from mixhub.tui.core.style import (
 )
 from mixhub.tui.drafts import (
     clear_unsent_draft,
-    extract_unsent_draft_from_pane_text,
     load_unsent_drafts,
     save_unsent_draft,
 )

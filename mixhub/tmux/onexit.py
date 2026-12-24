@@ -21,6 +21,10 @@ from mixhub.tui import paths as _paths
 from mixhub.tui import selection as _selection
 
 
+# A window whose agent is gone without having reported its exit (killed, crashed): not the user leaving the session
+EXIT_UNKNOWN = 1
+
+
 def handle_cli_on_exit(tool: str, sid: str, wname: str, rc: int = 0, working_set_path: str | None = None) -> int:
     """
     `--on-exit` hook run by the `hubpool` CLI wrapper after the native CLI exits.

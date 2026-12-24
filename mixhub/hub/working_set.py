@@ -11,6 +11,7 @@ try:
 except ImportError:  # Windows native (win32) fallback
     fcntl = None
 
+from mixhub.core.jsonfile import update_json
 from mixhub.hub.constants import INDEX_CACHE_SCHEMA_VERSION
 from mixhub.hub.text import snippet
 from mixhub.hub.util import read_json
@@ -119,21 +120,9 @@ class WorkingSetMixin:
 
     def save(self, key, updates):
         with self.lock:
-            # Never overwrite a malformed state file with an empty fallback.
-            if os.path.exists(self.state_path):
-                with open(self.state_path, encoding="utf-8") as f:
-                    value = json.load(f)
-            else:
-                value = {"sessions": {}}
-            value.setdefault("sessions", {}).setdefault(key, {}).update(updates)
-            temp = self.state_path + ".tmp"
-            with open(temp, "w", encoding="utf-8") as f:
-                json.dump(value, f, ensure_ascii=False, indent=2)
-                f.write("\n")
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(temp, 0o600)
-            os.replace(temp, self.state_path)
+            # The sidebar, the web page and commands all save here. A malformed file raises and is left as it is.
+            update_json(self.state_path, indent=2,
+                        change=lambda state: state.setdefault("sessions", {}).setdefault(key, {}).update(updates))
             if key in self.sessions:
                 s = self.sessions[key]
                 if "pinned" in updates:
