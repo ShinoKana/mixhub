@@ -40,7 +40,7 @@ def format_mem(used, total, pressure, *, decimals: bool = True, with_total: bool
 
 
 def machine_cells(name: str, st: dict, limit: int) -> list:
-    """`(column, text, role)` cells of one machine row: `   Mio   18% 39.4/48G`. Name at col 3 (5 wide), CPU right-aligned
+    """`(column, text, role)` cells of one machine row: `   Work  18% 39.4/48G`. Name at col 3 (5 wide), CPU right-aligned
     ending at col 12, memory from col 14; `limit` is the first column the row may not use. `role` is `name`, `dim`,
     `cpu` (text ends in the percent, colored by it) or `mem` (colored by the kernel pressure only). A narrow row drops
     the decimal, then the total; a state with no fresh numbers says only what is going on."""

@@ -83,6 +83,29 @@ def rel_time(ts: float) -> str:
 _TITLE_CELL_CACHE: dict[tuple[str, int], tuple[str, list[tuple[str, int]], tuple[tuple[str, int, int], ...]]] = {}
 
 
+def _title_cells(raw_title: str, title_cols: int) -> tuple:
+    """`(t_cell, t_fade_cells, t_fade_pos)` of a title from col 5; one too long for `title_cols` fades out. Cached."""
+    t_key = (raw_title, title_cols)
+    t_cached = _TITLE_CELL_CACHE.get(t_key)
+    if t_cached is None:
+        if len(_TITLE_CELL_CACHE) > 2048:
+            _TITLE_CELL_CACHE.clear()
+        f_cells = disp_fade_cells(raw_title, title_cols)
+        if any(step > 0 for _, step in f_cells):
+            pos_list = []
+            cx = 5
+            for seg_txt, fade_step in f_cells:
+                if seg_txt:
+                    pos_list.append((seg_txt, fade_step, cx))
+                    cx += disp_width(seg_txt)
+            f_pos = tuple(pos_list)
+        else:
+            f_pos = ()
+        t_cached = (disp_pad(raw_title, title_cols), f_cells, f_pos)
+        _TITLE_CELL_CACHE[t_key] = t_cached
+    return t_cached
+
+
 def render_sidebar_row_cells(
     session: dict, left_w: int = 32, is_unread: bool = False, now_mono: float | None = None,
 ) -> dict:
@@ -106,25 +129,7 @@ def render_sidebar_row_cells(
     dot2_ch = " "
     title_cols = max(4, left_w - 11)
     raw_title = session.get("title") or ""
-    t_key = (raw_title, title_cols)
-    t_cached = _TITLE_CELL_CACHE.get(t_key)
-    if t_cached is None:
-        if len(_TITLE_CELL_CACHE) > 2048:
-            _TITLE_CELL_CACHE.clear()
-        f_cells = disp_fade_cells(raw_title, title_cols)
-        if any(step > 0 for _, step in f_cells):
-            pos_list = []
-            cx = 5
-            for seg_txt, fade_step in f_cells:
-                if seg_txt:
-                    pos_list.append((seg_txt, fade_step, cx))
-                    cx += disp_width(seg_txt)
-            f_pos = tuple(pos_list)
-        else:
-            f_pos = ()
-        t_cached = (disp_pad(raw_title, title_cols), f_cells, f_pos)
-        _TITLE_CELL_CACHE[t_key] = t_cached
-    t_cell, t_fade_cells, t_fade_pos = t_cached
+    t_cell, t_fade_cells, t_fade_pos = _title_cells(raw_title, title_cols)
     age = rel_time(session.get("updatedAt", 0))[-3:]
     age_col = age.rjust(3)
     show_dot = bool(is_unread and not is_working)
@@ -203,3 +208,17 @@ def with_rss(cells: dict, title: str, label: str) -> dict:
     keep = cols - w - 1
     return {**cells, "t_cell": disp_pad(disp_trunc(title, keep), keep), "t_fade_pos": (), "t_fade_cells": (),
             "rss_x": cells["title_x"] + cols - w, "rss_label": label}
+
+
+def with_machine(cells: dict, title: str, name: str) -> dict:
+    """Name the machine a peer row runs on at the right end of the title area: `title     Remote  5m`. The title area
+    ends before it, so `with_rss` still works on the result. Adds `machine_x` / `machine`."""
+    name = disp_trunc(name, 6)
+    w = disp_width(name)
+    cols = cells["title_cols"]
+    if not name or cols < w + 8:
+        return cells
+    keep = cols - w - 1
+    t_cell, t_fade_cells, t_fade_pos = _title_cells(title, keep)
+    return {**cells, "title_cols": keep, "t_cell": t_cell, "t_fade_pos": t_fade_pos,
+            "t_fade_cells": t_fade_cells, "machine_x": cells["title_x"] + keep + 1, "machine": name}

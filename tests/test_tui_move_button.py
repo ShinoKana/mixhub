@@ -111,6 +111,7 @@ class MoveButtonTest(TP.PeersTuiTest):
         app.reader_only = True
         app.header_only = True
         app.header_target = (row["tool"], row["id"])
+        app._own_machine = "Work"
         app.stdscr.getmaxyx.return_value = (2, 90)
         return app
 
@@ -118,40 +119,43 @@ class MoveButtonTest(TP.PeersTuiTest):
         hdr = app._compute_preview_bar_state(2, 90, 0, False)["hdr"]
         return [(lbl.strip(), act) for _, lbl, act in hdr["relay_items"]]
 
-    def test_running_session_header_offers_move(self):
-        app = self.header_app()
-        self.assertEqual(self.header_items(app), [("⇢ Move to Remote", "move_to:Remote")])
-        x0, x1, act = app._relay_hits[1][0]
-        self.assertEqual(act, "move_to:Remote")
-        self.assertLessEqual(x1, 90 - 1)
+    def machines(self, app):
+        hdr = app._compute_preview_bar_state(2, 90, 0, False)["hdr"]
+        return [(lbl.strip(), act) for _, lbl, act in hdr["machines"]]
 
-    def test_header_move_click_opens_m_window(self):
+    def test_running_session_header_names_the_machines(self):
+        app = self.header_app()
+        self.assertEqual(self.machines(app), [("· Work", "here"), ("⇢ Remote", "move_to:Remote")])
+        self.assertEqual([a for _, _, a in app._relay_hits[0]], ["move_to:Remote"])  # where it runs is not a button
+        self.assertEqual(self.header_items(app), [])
+
+    def test_header_machine_click_opens_m_window(self):
         app = self.header_app()
         app._compute_preview_bar_state(2, 90, 0, False)
-        x0, _, _ = app._relay_hits[1][0]
+        x0, _, _ = app._relay_hits[0][0]
         with patch("mixhub.tui.hubtui.peers_view.shutil.which", return_value="/bin/mixhub"):
-            app._handle_mouse((0, x0 + 1, 1, False))
+            app._handle_mouse((0, x0 + 3, 0, False))
         n = self.windows(app)
         self.assertEqual(len(n), 1)
         self.assertEqual(n[0][4], f"m-{LOCAL_ID[:12]}")
         self.assertEqual(n[0][5], P.window_command(["/bin/mixhub", "move", LOCAL_ID, "--to", "Remote", "--ask"], "Remote"))
 
-    def test_header_has_no_move_without_peers_or_for_other_agents(self):
-        self.assertEqual(self.header_items(self.header_app(peers=False)), [])
-        self.assertEqual(self.header_items(self.header_app(tool="codex")), [])
+    def test_header_has_no_machines_without_peers_or_for_other_agents(self):
+        self.assertEqual(self.machines(self.header_app(peers=False)), [])
+        self.assertEqual(self.machines(self.header_app(tool="codex")), [])
 
-    def test_header_drawn_with_move_label(self):
+    def test_header_machines_read_on_from_the_folder_and_id(self):
         app = self.header_app()
         texts = self.drawn_texts(app)
-        self.assertTrue(any("⇢ Move to Remote" in t for t in texts))
+        self.assertIn(" · Work ⇢ Remote", "".join(texts))
 
-    def test_header_row1_offers_restart_to_update_next_to_move(self):
+    def test_header_row1_offers_restart_to_update(self):
         app = self.header_app(cliVersion="2.1.351")
         with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.354"):
             self.assertEqual(self.header_items(app),
-                             [("↻ Restart to update", "cli_restart"), ("⇢ Move to Remote", "move_to:Remote")])
+                             [("↻ Restart to update", "cli_restart")])
             texts = self.drawn_texts(app)
-            self.assertIn("Claude Code 2.1.351 · 2.1.354 installed", texts)  # Row 0 says why, and is not a button
+            self.assertIn(" ↻ Restart to update ", texts)
             app._compute_preview_bar_state(2, 90, 0, False)
             x0, _, act = app._relay_hits[1][0]
             self.assertEqual(act, "cli_restart")
@@ -161,14 +165,14 @@ class MoveButtonTest(TP.PeersTuiTest):
             # while it works a note takes the button's place and is not clickable
             app._ver_hint_note = ("restarting…", time.monotonic() + 30)
             self.assertEqual(self.header_items(app)[0], ("restarting…", "label"))
-            self.assertNotIn("cli_restart", [a for _, _, a in app._relay_hits[1]])
+            self.assertNotIn("cli_restart", [a for _, _, a in app._relay_hits.get(1, [])])
             self.assertIn(" restarting… ", self.drawn_texts(app))
 
     def test_a_finished_restart_leaves_no_note_and_no_button(self):
         app = self.header_app(cliVersion="2.1.351")
         with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.354"):
             app._ver_hint_note = ("", time.monotonic() + 6)
-            self.assertEqual(self.header_items(app), [("⇢ Move to Remote", "move_to:Remote")])
+            self.assertEqual(self.header_items(app), [])
 
     def test_an_expired_note_is_dropped_and_redrawn(self):
         app = self.header_app(cliVersion="2.1.351")
@@ -188,7 +192,7 @@ class MoveButtonTest(TP.PeersTuiTest):
     def test_header_up_to_date_has_no_restart(self):
         app = self.header_app(cliVersion="2.1.354")
         with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.354"):
-            self.assertEqual(self.header_items(app), [("⇢ Move to Remote", "move_to:Remote")])
+            self.assertEqual(self.header_items(app), [])
 
     def test_auto_restart_pass_only_with_the_preference(self):
         app = self.make()

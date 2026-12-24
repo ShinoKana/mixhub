@@ -14,7 +14,7 @@ import server
 import tui
 from mixhub.move import peers as P
 from mixhub.tmux.gateway import FakeTmux
-from mixhub.tui.hubtui.peers_view import peer_status_label, peer_window_name
+from mixhub.tui.hubtui.peers_view import peer_window_name
 
 REMOTE = {"name": "Remote", "ssh": "remote"}
 RID = "abcdef0123456789-aaaa"
@@ -73,32 +73,49 @@ class PeersTuiTest(unittest.TestCase):
             return [c.args[2] for c in app.stdscr.addstr.call_args_list if len(c.args) > 2 and isinstance(c.args[2], str)]
 
     # --- rows -----------------------------------------------------------------------------------------------
-    def test_peer_section_renders_under_local_list(self):
-        app = self.make()
+    def test_peer_rows_sit_in_the_state_sections_and_name_their_machine(self):
+        now = time.time()
+        app = self.make(sessions=[raw(), raw("pin1", title="Pinned there", pinned=True, isLive=False, inWorkingSet=False,
+                                            agentState="dormant", updatedAt=now - 500),
+                                  raw("old1", title="Old there", isLive=False, inWorkingSet=False, agentState="dormant",
+                                      updatedAt=now - 7200)])
+        old = lambda i, ago: {**self.local_row(), "id": i, "title": i, "isLive": False, "agentState": "dormant", "updatedAt": now - ago}
+        app.sessions[0:0] = [self.local_row(), old("newer", 3600), old("older", 9000)]
         rows = app._sidebar_display_rows()
-        hdr = [r for r in rows if r["kind"] == "header" and r.get("peer")]
-        self.assertEqual([h["label"] for h in hdr], ["Remote"])
-        sess = [r for r in rows if r["kind"] == "session" and r["session"].get("_peer")]
-        self.assertEqual(len(sess), 1)
-        self.assertGreater(rows.index(hdr[0]), -1)
-        self.assertIs(rows[-1], sess[-1])
-        self.assertEqual(sess[0]["session"]["id"], f"peer:Remote:claude:{RID}")
-        texts = " ".join(self.drawn_texts(app))
-        self.assertIn("Remote", texts)
-        self.assertIn("↗ Remote", texts)
+        self.assertEqual([r["label"] if r["kind"] == "header" else r["session"]["title"] for r in rows],
+                         ["Pinned", "Pinned there", "Active", "Local one", "Remote work", "Recent", "newer", "Old there", "older"])
+        self.assertEqual([r["count"] for r in rows if r["kind"] == "header"], [1, 2, 3])
+        self.assertTrue(all(app.sessions[r["idx"]] is r["session"] for r in rows if r["kind"] == "session"))
+        texts = self.drawn_texts(app)
+        self.assertGreaterEqual(texts.count("Remote"), 3)
         for line in app.stdscr.addstr.call_args_list:
             a = line.args
             if isinstance(a[2], str):
                 self.assertLessEqual(a[1] + tui.disp_width(a[2]), 32)
 
-    def test_stale_header_and_errors(self):
-        now = time.time()
-        self.assertEqual(peer_status_label("Remote", {"stale": False}), "Remote")
-        self.assertEqual(peer_status_label("Remote", {"stale": True, "lastGoodAt": now - 180}, now=now), "Remote · offline 3m")
-        self.assertEqual(peer_status_label("Remote", {"stale": True, "error": "timeout"}, now=now), "Remote · timeout")
-        self.assertEqual(peer_status_label("Remote", {"stale": True, "error": "not polled yet"}, now=now), "Remote · connecting")
-        app = self.make(ago=300)
-        self.assertEqual(app._sidebar_display_rows()[-2]["label"], "Remote · offline 5m")
+    def test_exit_to_terminal_detaches_only_this_view(self):
+        app = self.make(peers=False)
+        self.assertNotIn("exit", [r[0] for r in app.mixhub_menu_items()])  # not in the tmux workspace: nothing to leave
+        with patch.dict(os.environ, {"TMUX": "x", "HUB_OUTER_SESSION": "hub-2"}), \
+             patch.object(app, "_check_sidebar_popover_focus_loss", return_value=False):
+            app.provider_dropdown_open = True
+            self.assertTrue(any("Exit to terminal" in t for t in self.drawn_texts(app)))
+            app._handle_mouse(parsed_event=(0, 8, app.PROVIDER_CARD_Y + len(app.mixhub_menu_items()), False))
+        self.assertIsNone(app.provider_filter)
+        self.assertFalse(app.provider_dropdown_open)
+        self.assertEqual([c[1] for c in app.tmux.calls if "detach-client" in c[1]], [("detach-client", "-s", "hub-2")])
+
+    def test_a_moved_session_is_one_row(self):
+        app = self.make(sessions=[raw(LOCAL_ID, title="Over there")])
+        app.sessions.insert(0, self.local_row())
+        app._moved_map, app._moved_kind = {LOCAL_ID: "Remote"}, {LOCAL_ID: ""}
+        titles = lambda: [r["session"]["title"] for r in app._sidebar_display_rows() if r["kind"] == "session"]
+        self.assertEqual(titles(), ["Over there"])
+        app._moved_kind = {LOCAL_ID: "moving"}  # cut off half way: the copy here is what finishes the move
+        self.assertEqual(titles(), ["Local one", "Over there"])
+        app._moved_kind = {LOCAL_ID: ""}
+        app.sessions.pop()  # the peer no longer lists it
+        self.assertEqual(titles(), ["Local one"])
 
     def test_live_plus_five_recent_nonlive_pinned_first(self):
         now = time.time()
@@ -116,6 +133,8 @@ class PeersTuiTest(unittest.TestCase):
     def test_same_id_peer_and_local_do_not_collide(self):
         app = self.make(sessions=[raw(LOCAL_ID)])
         app.sessions.insert(0, self.local_row())
+        # Not moved, just the same id on both machines: both rows are listed
+        self.assertEqual(len([r for r in app._sidebar_display_rows() if r["kind"] == "session"]), 2)
         peer_idx = next(i for i, s in enumerate(app.sessions) if s.get("_peer"))
         app.selected_idx = peer_idx
         self.assertEqual(app.current_session()["id"], f"peer:Remote:claude:{LOCAL_ID}")
@@ -123,9 +142,6 @@ class PeersTuiTest(unittest.TestCase):
         self.assertFalse(app.is_session_unread(app.sessions[peer_idx]))
         app.refresh_data(force=True)
         self.assertEqual(app.current_session()["id"], f"peer:Remote:claude:{LOCAL_ID}")
-        # Local rows list excludes the peer one even though the raw ids are equal
-        local = [r for r in app._local_display_rows() if r["kind"] == "session"]
-        self.assertTrue(all(not r["session"].get("_peer") for r in local))
 
     def test_peer_session_that_finishes_rings_and_stays_unread_until_opened(self):
         app = self.make(sessions=[raw()])
@@ -297,7 +313,7 @@ class PeersTuiTest(unittest.TestCase):
         self.drawn_texts(app)
         calls = [c.args for c in app.stdscr.addstr.call_args_list if len(c.args) > 2 and c.args[2] == "1.3G"]
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][1] + 4, 5 + 21)  # right end of the title area (cols 5..25); the age column is not moved
+        self.assertEqual(calls[0][1] + 4, 5 + 21 - len(" Remote"))  # right end of the title area, before the machine name
 
     def test_click_selects_peer_row_and_writes_peer_selection(self):
         app = self.make(sessions=[raw(isLive=False, agentState="done_idle", inMixHubWindow=False)])
@@ -421,7 +437,7 @@ class PeersTuiTest(unittest.TestCase):
         app = self.make(peers=False)
         app._peers_cfg = []
         app.sessions.insert(0, self.local_row())
-        self.assertEqual(app._sidebar_display_rows(), app._local_display_rows())
+        self.assertFalse(any(r["session"].get("_peer") for r in app._sidebar_display_rows() if r["kind"] == "session"))
         self.assertFalse(any(r.get("peer") for r in app._sidebar_display_rows()))
         with patch("tui.shutil.which", side_effect=lambda b: "/bin/" + b):
             app._new_session_items_cache = None

@@ -67,8 +67,8 @@ def _as_tuple(ver: str) -> tuple[int, ...]:
 
 
 def old_version_hint(s: dict) -> str:
-    """`Claude Code 2.1.316 · 2.1.318 installed` for a Claude session started on an older build, else empty. The
-    session header shows it on Row 0 as the reason for the `↻ Restart to update` button on Row 1."""
+    """`Claude Code 2.1.316 · 2.1.318 installed` for a Claude session started on an older build, else empty. When
+    it is not empty the session header offers `↻ Restart to update`."""
     if not s or s.get("tool") != "claude":
         return ""
     running = str(s.get("cliVersion") or running_claude_versions().get(str(s.get("id") or ""), ""))

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import os
+import subprocess
 import time
 
 from mixhub.core.textwidth import disp_width
+from mixhub.tmux.outer import current_outer_session_name
 from mixhub.tui.badges import AGENT_DISPLAY_NAMES
 from mixhub.tui.core.style import (
     P_AGENT_AGY,
@@ -173,6 +175,20 @@ class PopoversMixin:
             tools.add("gemini")
         active_key = (self._provider_filter_item() or (None,))[0]
         return [it for it in self.PROVIDER_FILTER_ITEMS if it[0] is None or it[0] in tools or it[0] == active_key]
+
+    def mixhub_menu_items(self) -> list[tuple]:
+        """Rows of the `mixhub ▾` card: the filter, then `Exit to terminal` (only in the workspace's sidebar)."""
+        items = self.provider_filter_items()
+        if self.sidebar_only and os.environ.get("TMUX"):
+            items.append(("exit", "Exit to terminal", P_META, P_USER_BOX))
+        return items
+
+    def _exit_to_terminal(self) -> None:
+        """Leave MixHub like `Ctrl-A d`: detach this view's terminal. Agents live in the other tmux server and go on."""
+        self.provider_dropdown_open = False
+        self._dirty = True
+        self.tmux.run(["detach-client", "-s", current_outer_session_name()], server="outer",
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _provider_badge_text(self) -> str:
         """Row 0 active-filter badge (`· Claude`, short brand name), or `""` when showing All."""

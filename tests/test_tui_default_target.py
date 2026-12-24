@@ -1,4 +1,4 @@
-"""New-session target: `[ Remote ✓ ]  [ Local ]` chips on the card, default_peer, Home LAUNCH, offline peer, section order."""
+"""New-session target: `[ Remote ✓ ]  [ Local ]` chips on the card, default_peer, Home LAUNCH, offline peer, sections."""
 import os
 import sys
 import time
@@ -186,25 +186,14 @@ class DefaultTargetTest(unittest.TestCase):
             app._draw_welcome_pane(33, 80, 1, 28)
         self.assertNotIn("target", [r[0] for r in app._welcome_launchpad_rects])
 
-    # --- section order ---------------------------------------------------------------------------------------------
-    def test_peer_section_between_active_and_recent(self):
+    # --- sections ----------------------------------------------------------------------------------------------------
+    def test_a_peer_adds_no_section_of_its_own(self):
         app = self.make()
-        now = time.time()
         live = {**self.h.local_row(), "id": "a1", "title": "Act"}
         old = {**self.h.local_row(), "id": "r1", "title": "Old", "isLive": False, "agentState": "dormant",
-               "updatedAt": now - 99999}
+               "updatedAt": time.time() - 99999}
         app.sessions = [live, old] + [s for s in app.sessions if s.get("_peer")]
-        keys = [r["key"] for r in app._sidebar_display_rows() if r["kind"] == "header"]
-        self.assertEqual(keys, ["active", "peer:Remote", "recent"])
-
-    def test_peer_section_last_without_recent_and_no_peers_unchanged(self):
-        app = self.make()
-        app.sessions = [self.h.local_row()] + [s for s in app.sessions if s.get("_peer")]
-        keys = [r["key"] for r in app._sidebar_display_rows() if r["kind"] == "header"]
-        self.assertEqual(keys[-1], "peer:Remote")
-        app = self.make(peers=False)
-        app.sessions = [self.h.local_row()]
-        self.assertNotIn("peer:Remote", [r.get("key") for r in app._sidebar_display_rows()])
+        self.assertEqual([r["key"] for r in app._sidebar_display_rows() if r["kind"] == "header"], ["active", "recent"])
 
 
 if __name__ == "__main__":

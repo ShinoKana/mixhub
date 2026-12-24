@@ -9,7 +9,6 @@ except ImportError:  # Windows without windows-curses installed
 import os
 import time
 
-from mixhub.core.cli_version import old_version_hint
 from mixhub.core.textwidth import disp_trunc, disp_width
 from mixhub.tui import diag as _diag
 from mixhub.tui.badges import (
@@ -45,7 +44,7 @@ from mixhub.tui.core.style import (
     resolve_title_fade_pair,
 )
 from mixhub.tui.quota import get_cli_quota_summary
-from mixhub.tui.sidebar_rows import layout_sidebar_row_32, render_sidebar_row_cells, rss_label, sidebar_filter_tab_ranges, with_rss
+from mixhub.tui.sidebar_rows import layout_sidebar_row_32, render_sidebar_row_cells, rss_label, sidebar_filter_tab_ranges, with_machine, with_rss
 from mixhub.tui.web import WEB_LINK_LABEL
 from mixhub.tui.widgets.preview_bar import MSG_MOVE_RACE
 
@@ -177,9 +176,8 @@ class DrawMixin:
                 except curses.error:
                     pass
             if s:
-                meta_x = (8 + len(badge_str)) if (show_collapse_icon and badge_str) else (5 if show_collapse_icon else 1)
-                short_cwd = s.get("shortCwd") or "~"
-                meta_part = disp_trunc(f"{short_cwd} · {s['id'][:8]}", max(8, w - meta_x - 2))
+                meta_x, meta_part = self._header_meta(s, w)
+                machines = (pstate.get("hdr") or {}).get("machines") or []
                 b_ch, b_pair, _ = agent_badge_and_pair(s)
                 b_hov_pair = {
                     P_AGENT_CLAUDE: P_AGENT_CLAUDE_HOV,
@@ -193,11 +191,10 @@ class DrawMixin:
                 try:
                     if meta_x + disp_width(meta_part) < w - 1:
                         self.stdscr.addstr(0, meta_x, meta_part, curses.color_pair(hdr_dim_pair))
-                    # Right end of Row 0: why Row 1 offers `↻ Restart to update` (the session runs an older Claude Code)
-                    ver_hint = old_version_hint(s)
-                    ver_x = w - 2 - disp_width(ver_hint)
-                    if ver_hint and ver_x >= meta_x + disp_width(meta_part) + 2:
-                        self.stdscr.addstr(0, ver_x, ver_hint, curses.color_pair(hdr_dim_pair))
+                    for mx0, m_txt, m_act in machines:
+                        m_hov = hy == 0 and mx0 <= hx < mx0 + disp_width(m_txt)
+                        self.stdscr.addstr(0, mx0, m_txt, curses.color_pair(hdr_dim_pair) if m_act == "here" else
+                                           self._relay_item_attr(m_act, m_hov, "CLOSED", False, on_header_band=True))
                     if h >= 2:
                         self.stdscr.addstr(1, badge_x, b_ch, curses.color_pair(b_hov_pair) | curses.A_BOLD)
                         hdr_info = pstate.get("hdr") or {}
@@ -367,10 +364,10 @@ class DrawMixin:
                 is_wait = (not is_working_now) and s_state in ("wait_input", "wait")
                 is_unread = False if (is_sel or is_working_now) else self.is_session_unread(s)
                 row_layout_fn = render_sidebar_row_cells if is_legacy_single_mock else layout_sidebar_row_32
-                # Peer rows read as remote: `↗` before the title (same layout, state glyph and age as local rows)
-                row_src = {**s, "title": "↗ " + str(s.get("title") or "")} if s.get("_peer") else (
-                    {**s, "title": "→ " + str(s.get("title") or "")} if self.moved_peer_of(s) else s)
+                row_src = {**s, "title": "→ " + str(s.get("title") or "")} if self.moved_peer_of(s) else s
                 cells = row_layout_fn(row_src, left_w=left_w, is_unread=is_unread, now_mono=now_mono)
+                if s.get("_peer"):  # same row as a local one, plus the name of its machine
+                    cells = with_machine(cells, str(s.get("title") or ""), s["_peer"]["name"])
                 if (is_sel or is_hov) and not is_legacy_single_mock:
                     cells = with_rss(cells, str(row_src.get("title") or ""), rss_label(s))  # memory of the row being looked at
                 # Right-hand timestamp color priority (legacy single mock keeps amber `P_WAIT | A_BOLD`).
@@ -431,6 +428,8 @@ class DrawMixin:
                         self.stdscr.addstr(ry, cells["title_x"], cells["t_cell"], title_attr)
                     if cells.get("rss_label"):
                         self.stdscr.addstr(ry, cells["rss_x"], cells["rss_label"], curses.color_pair(P_META))
+                    if cells.get("machine"):
+                        self.stdscr.addstr(ry, cells["machine_x"], cells["machine"], curses.color_pair(P_META))
                     age_x = cells["age_x"]
                     is_pinned = bool(s.get("pinned"))
                     if show_row_actions:
@@ -481,14 +480,14 @@ class DrawMixin:
                 except curses.error:
                     pass
 
-            # `Filter` card under the Row 0 `▾` trigger, `✓` marks the active filter
+            # Filter + exit card under the Row 0 `▾` trigger, `✓` marks the active filter
             if getattr(self, "provider_dropdown_open", False) and left_w >= 20:
                 active_key = (self._provider_filter_item() or (None,))[0]
                 filter_items = [
-                    (k, lbl, rp, sp, "✓" if k == active_key else "") for k, lbl, rp, sp in self.provider_filter_items()
+                    (k, lbl, rp, sp, "✓" if k == active_key else "") for k, lbl, rp, sp in self.mixhub_menu_items()
                 ]
                 self._draw_sidebar_popover_card(
-                    self.PROVIDER_CARD_Y, pop_x, pop_w, "Filter", filter_items, hx, hy, left_w
+                    self.PROVIDER_CARD_Y, pop_x, pop_w, "MixHub", filter_items, hx, hy, left_w
                 )
 
             # Draggable Split Divider Handle (`⋮` in middle rows + full vertical highlight on hover/drag)

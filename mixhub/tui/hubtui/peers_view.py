@@ -45,20 +45,6 @@ def _age_label(seconds: float) -> str:
     return f"{round(s / 86400)}d"
 
 
-def peer_status_label(name: str, cached: dict, now: float | None = None) -> str:
-    """Header text: `Remote`, `Remote · offline 3m` (stale), or `Remote · <short error>` before the first good poll."""
-    now = time.time() if now is None else now
-    if not cached.get("stale"):
-        return name
-    last_good = cached.get("lastGoodAt")
-    if last_good:
-        return f"{name} · offline {_age_label(now - float(last_good))}"
-    err = str(cached.get("error") or "")
-    if not err or err == "not polled yet":
-        return f"{name} · connecting"
-    return f"{name} · {err[:24]}"
-
-
 def _peer_session(peer: dict, raw: dict, cached: dict) -> dict:
     tool = str(raw.get("tool") or "claude")
     rid = str(raw.get("id") or "")
@@ -102,7 +88,7 @@ def pick_peer_sessions(sessions: list) -> list:
 
 
 class PeerViewMixin:
-    """Peer sections in the sidebar plus opening / starting sessions on a peer through a local `r-…` window."""
+    """Peer rows in the sidebar plus opening / starting sessions on a peer through a local `r-…` window."""
 
     # ---- configuration / cache (no blocking I/O) -------------------------------------------------------------
     def _peer_cfg(self) -> list:
@@ -137,40 +123,20 @@ class PeerViewMixin:
                 pass
 
     def _peer_session_rows(self) -> list:
-        """Fresh peer rows from the cache; also refreshes the header labels. Called from `refresh_data`."""
+        """Fresh peer rows from the cache. Called from `refresh_data`."""
         cfg = self._peer_cfg()
         if not cfg:
             return []
         self._ensure_peer_poller()
         cache_dir = getattr(self, "_peer_cache_dir", None)
-        out, labels, snaps = [], {}, {}
+        out, snaps = [], {}
         for p in cfg:
             cached = _peers.read_cached(p["name"], cache_dir=cache_dir)
             snaps[p["name"]] = cached
-            labels[p["name"]] = peer_status_label(p["name"], cached)
             rows = [_peer_session(p, raw, cached) for raw in cached.get("sessions") or [] if isinstance(raw, dict) and raw.get("id")]
             out.extend(pick_peer_sessions(rows))
-        self._peer_labels = labels
         self._peer_cached = snaps  # the footer's machine row reads this (never the disk)
         return out
-
-    def _peer_display_rows(self) -> list:
-        """Sidebar rows (header + sessions) for every configured peer, built from `self.sessions` only."""
-        rows: list[dict] = []
-        labels = getattr(self, "_peer_labels", {})
-        query = (getattr(self, "query", "") or "").lower()
-        for p in self._peer_cfg():
-            name = p["name"]
-            items = [(i, s) for i, s in enumerate(self.sessions)
-                     if (s.get("_peer") or {}).get("name") == name and self._matches_provider_filter(s)
-                     and (not query or query in str(s.get("title", "")).lower() or query in str(s.get("cwd", "")).lower())]
-            key = f"peer:{name}"
-            collapsed = key in self._collapsed_sections
-            rows.append({"kind": "header", "key": key, "label": labels.get(name, name), "count": len(items),
-                         "collapsed": collapsed, "peer": name})
-            if not collapsed:
-                rows.extend({"kind": "session", "idx": i, "session": s} for i, s in items)
-        return rows
 
     # ---- new-session target (`[ Remote ✓ ]  [ Local ]` row on the card) -----------------------------------------------
     def _default_peer_name(self) -> str:
@@ -415,6 +381,36 @@ class PeerViewMixin:
         if not s or s.get("_peer") or self.moved_peer_of(s):
             return []
         return [(lbl, act) for lbl, act, en in self.move_pill_specs(s, "B") if en and act.startswith("move_to:")]
+
+    def own_machine_name(self) -> str:
+        """This machine by name, as the other one would call it: `host_label` from Preferences, else the host name."""
+        name = getattr(self, "_own_machine", None)
+        if name is None:
+            from mixhub.core.prefs import load_preferences
+            from mixhub.hub.util import clean_hostname
+            path = os.path.join(self.state_root, "Preferences") if getattr(self, "_isolated_state", False) else None
+            try:
+                name = str((load_preferences(path) or {}).get("host_label") or "").strip()
+            except Exception:  # noqa: BLE001
+                name = ""
+            if not name:
+                name = clean_hostname()
+                name = name.capitalize() if name.islower() else name
+            self._own_machine = name
+        return name
+
+    def header_machine_items(self, s: dict | None, x: int, x_max: int) -> list:
+        """`[(x, text, action)]` from column `x`: ` · Here ⇢ Remote`, where this session runs (part of the dim meta line)
+        and a click to move it. Names, not `Local`: the header of a session on the other machine is drawn over there and
+        seen here. Empty when the session can't move or it won't fit."""
+        specs = self.header_move_specs(s)
+        if not specs:
+            return []
+        out = []
+        for txt, act in [(f" · {self.own_machine_name()} ", "here")] + [("⇢ " + a.split(":", 1)[1], a) for _, a in specs]:
+            out.append((x, txt, act))
+            x += disp_width(txt) + (0 if act == "here" else 2)
+        return out if x - 2 <= x_max else []
 
     def start_move(self, sid: str, peer_name: str, direction: str) -> bool:
         """direction `to`|`from`: a pool window `m-<id12>` running `mixhub move ID --to|--from PEER --ask` here."""

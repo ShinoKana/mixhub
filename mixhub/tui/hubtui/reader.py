@@ -260,6 +260,14 @@ class ReaderMixin:
                 pass
             col += pw
 
+    def _header_meta(self, s: dict, w: int) -> tuple[int, str]:
+        """`(x, text)` of the header's Row 0 `folder · id`."""
+        x = 1
+        if (not os.environ.get("TMUX")) or self._is_reader_zoomed(w):  # after the `◧` icon and its `●N`
+            n = self._count_awaiting_or_unread_sessions()
+            x = 8 + len(f"●{n}") if n > 0 else 5
+        return x, disp_trunc(f"{s.get('shortCwd') or '~'} · {s['id'][:8]}", max(8, w - x - 2))
+
     def _compute_preview_bar_state(self, h: int, w: int, left_w: int, sidebar_only: bool) -> dict:
         self._relay_hits = {}
         s = self.current_session()
@@ -290,7 +298,7 @@ class ReaderMixin:
             hdr_info = {"title_x": title_x, "relay_items": [], "relay_hits": []}
             if header_only:
                 # Right end of Row 1: this session's actions as plain words on the band (bright; bold and underlined on
-                # hover): `↻ Restart to update` while it runs an older Claude Code, `⇢ Move to <Peer>` with peers set
+                # hover): `↻ Restart to update` while it runs an older Claude Code
                 hdr_actions: list[tuple[str, str]] = []
                 note = getattr(self, "_ver_hint_note", None)
                 if note and time.monotonic() < note[1]:
@@ -298,11 +306,10 @@ class ReaderMixin:
                         hdr_actions.append((note[0], "label"))
                 elif old_version_hint(s):
                     hdr_actions.append(("↻ Restart to update", "cli_restart"))
-                hdr_actions += [(f"⇢ {lbl}", act) for lbl, act in getattr(self, "header_move_specs", lambda _s: [])(s)]
                 x_end = w - 2
                 for lbl, act in reversed(hdr_actions):
                     txt = f" {lbl} "
-                    x0 = x_end - disp_width(txt)
+                    x0 = x_end + 1 - disp_width(txt)  # the text itself ends at x_end, its blank is only a wider target
                     if x0 < title_x + 12:  # keep some of the title visible on a narrow pane
                         break
                     hdr_info["relay_items"].insert(0, (x0, txt, act))
@@ -311,6 +318,13 @@ class ReaderMixin:
                     x_end = x0 - 2
                 if hdr_info["relay_hits"]:
                     self._relay_hits[1] = list(hdr_info["relay_hits"])
+                # Row 0 after the folder and id: which machine this session is on, and a click to move it
+                if s:
+                    meta_x, meta = self._header_meta(s, w)
+                    hdr_info["machines"] = self.header_machine_items(s, meta_x + disp_width(meta), w - 2)
+                    m_hits = [(x0, x0 + disp_width(txt), act) for x0, txt, act in hdr_info["machines"] if act != "here"]
+                    if m_hits:
+                        self._relay_hits[0] = m_hits
 
         bar_info: dict = {}
         if not sidebar_only and not header_only and h >= 6 and not self.active_ephemeral_toast():

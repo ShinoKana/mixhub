@@ -1057,17 +1057,17 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 self.assertEqual(hdr_app.current_session()["id"], C1)
                 self.assertEqual(hdr_app.current_session()["tool"], "claude")
 
-                # Row 0 right end: dim hint while the session runs an older Claude Code than the one installed
+                # Row 1 right end: a restart button while the session runs an older Claude Code than the one installed
                 hdr_app.current_session()["cliVersion"] = "2.1.316"
                 with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.318"):
                     hdr_app.stdscr.addstr.reset_mock()
                     hdr_app.draw()
-                row0 = {c.args[2]: c.args[1] for c in hdr_app.stdscr.addstr.call_args_list if c.args[0] == 0}
-                self.assertEqual(row0.get("Claude Code 2.1.316 · 2.1.318 installed"), 90 - 2 - len("Claude Code 2.1.316 · 2.1.318 installed"))
+                row1 = {c.args[2]: c.args[1] for c in hdr_app.stdscr.addstr.call_args_list if c.args[0] == 1}
+                self.assertEqual(row1.get(" ↻ Restart to update "), 90 - 1 - len(" ↻ Restart to update "))
                 with patch("mixhub.core.cli_version.installed_claude_version", return_value="2.1.316"):
                     hdr_app.stdscr.addstr.reset_mock()
                     hdr_app.draw()
-                self.assertFalse(any("installed" in str(c.args[2]) for c in hdr_app.stdscr.addstr.call_args_list if len(c.args) > 2))
+                self.assertFalse(any("Restart to update" in str(c.args[2]) for c in hdr_app.stdscr.addstr.call_args_list if len(c.args) > 2))
 
             # Verify toggle_outer_sidebar_zoom collapses and expands sidebar in a single atomic compound tmux call (<15ms)
             with patch("mixhub.tmux.outer.get_outer_hub_pane_ids", return_value=("%0", "%1")), \
@@ -2811,12 +2811,12 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 wm_click.assert_not_called()
             self.assertFalse(app.provider_dropdown_open)
 
-            # Click `⌄` -> `╭─ Filter ───────────╮` at (1, 4), 22 cols, 5 brand-colored items, no `[1]..[5]`
+            # Click `⌄` -> `╭─ MixHub ───────────╮` at (1, 4), 22 cols, 5 brand-colored items, no `[1]..[5]`
             app._handle_mouse(parsed_event=(0, 2, 0, False))
             self.assertTrue(app.provider_dropdown_open)
             calls = self._draw_sb(app)
             self.assertEqual(self._row_at(calls, 0)[1][2:], (" ⌄ ", box))
-            top = "╭─ Filter ───────────╮"
+            top = "╭─ MixHub ───────────╮"
             self.assertEqual(tui.disp_width(top), 22)
             self.assertIn((1, 4, top, color(tui.P_META)), calls)
             # Only agents with sessions here get a row (no DeepSeek / OpenCode sessions in this fixture)

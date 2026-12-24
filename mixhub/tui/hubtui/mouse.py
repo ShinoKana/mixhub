@@ -220,10 +220,14 @@ class MouseMixin:
         # (toggle / wordmark close), any other outside click closes the card and falls through.
         if getattr(self, "provider_dropdown_open", False) and not self.reader_only and not getattr(self, "header_only", False):
             pcard_y = self.PROVIDER_CARD_Y
-            filter_items = self.provider_filter_items()
+            filter_items = self.mixhub_menu_items()
             n_items = len(filter_items)
             if left_w >= 20 and in_pop_x and pcard_y + 1 <= my <= pcard_y + n_items:
-                self._select_provider_filter(filter_items[my - pcard_y - 1][0])
+                fkey = filter_items[my - pcard_y - 1][0]
+                if fkey == "exit":
+                    self._exit_to_terminal()
+                else:
+                    self._select_provider_filter(fkey)
                 return
             if left_w >= 20 and in_pop_x and my in (pcard_y, pcard_y + n_items + 1):
                 return

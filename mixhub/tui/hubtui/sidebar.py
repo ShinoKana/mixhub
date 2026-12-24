@@ -45,18 +45,33 @@ class SidebarListMixin(PeerViewMixin):
             return tool == pf and not self._is_deepseek_session(s)
         return tool == pf
 
-    def _sidebar_display_rows(self) -> list[dict]:
-        """Local rows, then one section per configured peer (nothing extra when there are no peers)."""
-        rows = SidebarListMixin._local_display_rows(self)
-        peer_cfg = getattr(self, "_peer_cfg", None)
-        if peer_cfg is not None and peer_cfg():
-            peer_rows = self._peer_display_rows()
-            # After the Active / pinned group, before the long Recent history (workspace mode / no Recent: at the end)
-            at = next((i for i, r in enumerate(rows) if r.get("kind") == "header" and r.get("key") == "recent"), len(rows))
-            rows = rows[:at] + peer_rows + rows[at:]
-        return rows
+    def _sidebar_pairs(self) -> list[tuple[int, dict]]:
+        """`(idx, session)` of every row the sidebar lists. Sections go by state only, so a peer machine's sessions sit
+        in the same ones as local sessions (the row names its machine). A session moved away is one row, the peer's;
+        the locked copy here shows only while the peer's row is not listed."""
+        query = (getattr(self, "query", "") or "").lower()
+        on_peer = {(s["_peer"]["name"], s["_peer"]["id"]) for s in self.sessions if s.get("_peer")}
+        kinds = getattr(self, "_moved_kind", None) or {}
+        local, peer = [], []
+        for i, s in enumerate(self.sessions):
+            if not self._matches_provider_filter(s):
+                continue
+            if s.get("_peer"):  # local rows come already searched from `hub.listing()`
+                if not query or query in str(s.get("title", "")).lower() or query in str(s.get("cwd", "")).lower():
+                    peer.append((i, s))
+            else:
+                sid = str(s.get("id") or "")
+                if not (on_peer and not kinds.get(sid) and (self.moved_peer_of(s), sid) in on_peer):
+                    local.append((i, s))
+        # Local rows keep their (stable) order; each peer row goes before the first local one of its section that is older
+        for p in sorted(peer, key=_recent_first):
+            bucket = self._session_bucket(p[1])
+            at = next((k for k, q in enumerate(local) if self._session_bucket(q[1]) > bucket
+                       or (self._session_bucket(q[1]) == bucket and _recent_first(q)[0] > _recent_first(p)[0])), len(local))
+            local.insert(at, p)
+        return local
 
-    def _local_display_rows(self) -> list[dict]:
+    def _sidebar_display_rows(self) -> list[dict]:
         """
         Build visual rows for the left sidebar:
           - In `workspace` mode (`v` key): `Pinned` section + collapsible sections grouped by `shortCwd` (like `herdr`).
@@ -66,7 +81,7 @@ class SidebarListMixin(PeerViewMixin):
           - The `mixhub ▾` provider filter hides non-matching sessions here too, so it applies immediately
             even before the next `hub.listing()` refresh.
         """
-        pairs = [(i, s) for i, s in enumerate(self.sessions) if self._matches_provider_filter(s) and not s.get("_peer")]
+        pairs = SidebarListMixin._sidebar_pairs(self)
         if not pairs:
             return []
 
