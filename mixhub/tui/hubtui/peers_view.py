@@ -344,8 +344,14 @@ class PeerViewMixin:
                                          else "incoming" if role == "incoming" else "")
                 except (OSError, ValueError):
                     pass
-        self._moved_map = moved
-        self._moved_kind = kinds
+        running = {}
+        if any(kinds.values()):
+            from mixhub.move.session_move import progress_of
+            running = {i: p for i, k in kinds.items() if k for p in [progress_of(i, self.state_root)] if p}
+        if (moved, kinds, running) != (getattr(self, "_moved_map", None), getattr(self, "_moved_kind", None),
+                                       getattr(self, "_move_running", None)):
+            self._dirty = True
+        self._moved_map, self._moved_kind, self._move_running = moved, kinds, running
 
     def _peer_name_for(self, rec: dict) -> str:
         """The Preferences name of the machine a marker points to. A move started on the other machine records this
@@ -380,6 +386,10 @@ class PeerViewMixin:
             return []
         moved = self.moved_peer_of(s)
         kind = (getattr(self, "_moved_kind", None) or {}).get(str(s.get("id") or ""), "") if moved else ""
+        going = (getattr(self, "_move_running", None) or {}).get(str(s.get("id") or "")) if kind else None
+        if going:  # a move is working on it right now: nothing to click, least of all Resume
+            pct = f" · {going['percent']}%" if going.get("percent") is not None else ""
+            return [((f"Moving to {moved}…" if kind == "moving" else f"Arriving from {moved}…") + pct, "noop", False)]
         if kind == "moving":  # interrupted move out of here: re-running it is the only way to finish
             return [(f"Finish move to {moved}", "move_to:" + moved, True)]
         if kind == "incoming":  # a copy arrived and waits for the hand-over: nothing to click yet

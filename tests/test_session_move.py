@@ -1254,3 +1254,38 @@ def test_destination_folder_that_is_not_a_repo_refuses_before_anything_changes(b
     mb.carry_have = {"ok": True, "exists": True, "isRepo": False, "commits": []}
     res = run_move(ma, mb)
     assert not res["ok"] and res["steps"][-1]["step"] == "preflight" and "sleep" not in ma.log
+
+
+def test_a_running_move_reports_progress_and_cleans_up(boxes, tmp_path):
+    ma, mb = machines(boxes)
+    st = str(tmp_path / "mover")
+    seen = []
+
+    def run(args, stdin=None, stdout=None):
+        if args[:2] == ["session", "unpack"]:
+            size = os.fstat(stdin.fileno()).st_size
+            os.lseek(stdin.fileno(), size // 2, os.SEEK_SET)
+            progress.write()
+            seen.append(M.progress_of(SID, st))
+            os.lseek(stdin.fileno(), 0, os.SEEK_SET)
+        return mb.run(args, stdin=stdin, stdout=stdout)
+
+    with M.Progress(st) as progress:
+        res = M.move(SID, {"name": "A", "run": ma.run}, {"name": "B", "run": run}, progress=progress)
+        assert res["ok"], res
+    assert 45 <= seen[0]["percent"] <= 50
+    assert M.progress_of(SID, st) is None
+    assert not [n for n in os.listdir(os.path.join(st, "data", "moved")) if "progress" in n]
+
+
+def test_a_dry_run_and_a_dead_mover_report_no_progress(boxes, tmp_path):
+    ma, mb = machines(boxes)
+    st = str(tmp_path / "mover")
+    with M.Progress(st) as progress:
+        M.move(SID, {"name": "A", "run": ma.run}, {"name": "B", "run": mb.run}, dry_run=True, progress=progress)
+    assert not os.path.exists(os.path.join(st, "data", "moved"))
+    progress = M.Progress(st)
+    progress.start(SID)
+    now = M.time.time()
+    assert M.progress_of(SID, st, now=now) and not M.progress_of(SID, st, now=now + 60)  # killed: goes stale
+    progress.__exit__()

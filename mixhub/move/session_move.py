@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 from typing import Callable, Optional
@@ -120,6 +121,72 @@ def mark_moved(sid: str, to: str, state: Optional[str] = None, now: Optional[flo
             json.dump(rec, f)
         os.replace(tmp, path)
     return rec
+
+
+PROGRESS_FRESH_S = 15
+
+
+class Progress:
+    """`data/moved/<id>.progress` while a move runs here, rewritten every second: the sidebar tells a move that is still
+    going (and how far it is) from one that was cut off. `watch(f)`: a file being sent, whose offset the ssh shares."""
+
+    def __init__(self, state: Optional[str] = None):
+        self.state, self.path, self.file, self.total = state, "", None, 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def watch(self, f) -> None:
+        self.total = os.fstat(f.fileno()).st_size if f else 0
+        self.file = f
+
+    def write(self) -> None:
+        rec = {"at": time.time(), "pid": os.getpid()}
+        f = self.file
+        try:
+            if f is not None and self.total:
+                rec["percent"] = min(99, int(os.lseek(f.fileno(), 0, os.SEEK_CUR) * 100 / self.total))
+        except (OSError, ValueError):
+            pass
+        try:
+            with open(self.path + ".tmp", "w", encoding="utf-8") as out:
+                json.dump(rec, out)
+            os.replace(self.path + ".tmp", self.path)
+        except OSError:
+            pass
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self.write()
+            self._stop.wait(1)
+
+    def start(self, sid: str) -> None:
+        self.path = os.path.join(_moved_dir(self.state), sid + ".progress")
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.write()
+        self._thread.start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if not self.path:
+            return
+        self._stop.set()
+        self._thread.join(3)
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+
+def progress_of(sid: str, state: Optional[str] = None, now: Optional[float] = None) -> Optional[dict]:
+    """The running move's `{at, percent?}`, or None when no move is working on this session right now."""
+    try:
+        with open(os.path.join(_moved_dir(state), sid + ".progress"), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if (time.time() if now is None else now) - float(d["at"]) < PROGRESS_FRESH_S else None
+    except (OSError, ValueError, KeyError, TypeError, MoveError):
+        return None
 
 
 def moved_to(sid: str, state: Optional[str] = None) -> Optional[dict]:
@@ -662,7 +729,7 @@ def _changes(plan: dict) -> int:
 
 
 def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_marker: Optional[str] = None,
-         carry: Optional[list] = None, wake: bool = True) -> dict:
+         carry: Optional[list] = None, wake: bool = True, progress: Optional["Progress"] = None) -> dict:
     """src/dst: {"name", "run"}; run(args, stdin=None, stdout=None) -> Result runs `mixhub ARGS` on that machine.
     carry: extra paths inside other git repos to carry along with the session (the cwd's repo is always carried).
     wake=False leaves a session that wasn't running asleep on the destination too, instead of opening it there.
@@ -906,6 +973,8 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
     if res.rc != 0:
         return fail("lock", "could not lock it on %s: %s" % (S, _why(res, mk)), "nothing changed")
     steps.append({"step": "lock", "ok": True})
+    if progress:
+        progress.start(full)
 
     # c. stop on S ----------------------------------------------------------------------
     res, sl = call(src, ["sleep", full, "--json"])
@@ -945,7 +1014,11 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
                 return fail("transcript", "pack on %s failed: %s" % (S, _why(res, None)),
                             unlock_source("%s; %s; transcript not copied" % (stopped, carried)))
             tar.seek(0)
+            if progress:
+                progress.watch(tar)
             res, up = call(dst, ["session", "unpack", "--json"], stdin=tar)
+            if progress:
+                progress.watch(None)
         if res.rc != 0 or not isinstance(up, dict) or not up.get("ok"):
             return fail("transcript", "unpack on %s refused: %s" % (D, _why(res, up)),
                         unlock_source("%s; %s; transcript not copied" % (stopped, carried)))
@@ -1229,7 +1302,8 @@ def _ask(sid, peer, to_peer, runners, input_fn, tmux, execvp, here, there, carry
         print("\nCancelled. Nothing was changed.")
         return 0
     print("Moving...")
-    res = move(plan["id"], src, dst, carry=carry)
+    with Progress() as progress:
+        res = move(plan["id"], src, dst, carry=carry, progress=progress)
     print(format_move({**res, "steps": [x for x in res["steps"] if x["step"] != "preflight"]}))
     if res["ok"]:
         return _after_move(res, to_peer, peer, plan["id"], tmux, execvp)
@@ -1277,7 +1351,8 @@ def main_move(argv, runners: Optional[Callable] = None, input_fn: Callable = inp
     if "--ask" in argv:
         return _ask(pos[0], peer, bool(to), runners, input_fn, tmux, execvp, here, there, carry)
     src, dst = (here, there) if to else (there, here)
-    res = move(pos[0], src, dst, dry_run="--dry-run" in argv, carry=carry, wake=False)
+    with Progress() as progress:
+        res = move(pos[0], src, dst, dry_run="--dry-run" in argv, carry=carry, wake=False, progress=progress)
     if "--json" in argv:
         json.dump(res, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")

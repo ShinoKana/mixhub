@@ -329,6 +329,24 @@ class MoveButtonTest(TP.PeersTuiTest):
         (d / f"{sid}.json").write_text(json.dumps({"at": time.time(), **rec}))
         app._refresh_moved()
 
+    def test_a_move_in_progress_shows_how_far_it_is_and_nothing_to_click(self):
+        app = self.make()
+        self.local(app)
+        d = Path(app.state_root) / "data" / "moved"
+        self.mark_rec(app, to="Remote", role="source", state="moving", move="m1")
+        (d / f"{LOCAL_ID}.progress").write_text(json.dumps({"at": time.time()}))
+        app._refresh_moved()
+        self.assertEqual(self.labels(app), ["Moving to Remote…"])
+        app._dirty = False
+        (d / f"{LOCAL_ID}.progress").write_text(json.dumps({"at": time.time(), "percent": 42}))
+        app._refresh_moved()
+        self.assertTrue(app._dirty)
+        self.assertEqual(self.labels(app), ["Moving to Remote… · 42%"])
+        self.assertFalse(app.move_pill_specs(app.current_session(), "B")[0][2])
+        (d / f"{LOCAL_ID}.progress").write_text(json.dumps({"at": time.time() - 60, "percent": 42}))
+        app._refresh_moved()
+        self.assertEqual(self.labels(app), ["Finish move to Remote"])  # the mover died
+
     def test_interrupted_move_offers_only_finish_move(self):
         app = self.make()
         self.local(app)

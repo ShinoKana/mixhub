@@ -79,7 +79,8 @@ def test_window_command_reconnects_after_a_dropped_connection(tmp_path):
 def test_window_command_enter_stops_reconnecting():
     import subprocess as sp
     cmd = P.window_command(["sh", "-c", "exit 255"], "Remote", reconnect=True, retry_s=5)
-    r = sp.run(["sh", "-c", cmd], input="\n", capture_output=True, text=True, timeout=4)
+    # bash, like the login shell tmux runs it in: dash (`sh` on Debian/Ubuntu) has no `read -t`
+    r = sp.run(["bash", "-c", cmd], input="\n", capture_output=True, text=True, timeout=4)
     assert r.stdout.count("Lost the connection") == 1
 
 
