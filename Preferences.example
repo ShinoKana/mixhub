@@ -9,5 +9,6 @@
   "auto_sleep_hours": 0,
   "auto_restart_old_sessions": false,
   "peers": [],
-  "default_peer": ""
+  "default_peer": "",
+  "web_remote": {}
 }

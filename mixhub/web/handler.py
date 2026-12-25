@@ -12,7 +12,7 @@ from mixhub.core import paths
 from mixhub.hub.constants import TOOLS
 from mixhub.hub.shell import run
 from mixhub.hub.util import clean_hostname
-from mixhub.web.rows import web_detail, web_rows
+from mixhub.web.rows import web_conversation, web_rows
 
 
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -49,13 +49,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # URLs and session names stay out of logs.
 
+    def from_remote_user(self, host):
+        """`web_remote` in Preferences: one address `tailscale serve` publishes, for one Tailscale account. Serve sets the
+        login header itself and drops one sent by the client; the server only listens on loopback."""
+        remote = getattr(self.server, "remote", None)
+        if not isinstance(remote, dict) or not (remote.get("host") and remote.get("user")):
+            return False
+        return host == remote["host"] and self.headers.get("Tailscale-User-Login") == remote["user"]
+
     def allowed(self, write=False):
         host = self.headers.get("Host", "")
-        expected = {"127.0.0.1:" + str(self.server.server_port), "localhost:" + str(self.server.server_port)}
-        if host not in expected:
+        local = {"127.0.0.1:" + str(self.server.server_port), "localhost:" + str(self.server.server_port)}
+        if host in local:
+            origins = {"http://" + h for h in local}
+        elif self.from_remote_user(host):
+            origins = {"https://" + host}
+        else:
             return False
         origin = self.headers.get("Origin")
-        if origin and origin not in {"http://" + h for h in expected}:
+        if origin and origin not in origins:
             return False
         if self.headers.get("Sec-Fetch-Site") == "cross-site":
             # A link from another site (chat, notification) may open the page itself; it can't read the response,
@@ -110,15 +122,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/sessions/(" + "|".join(TOOLS) + r")/([^/]+)", url.path)
             if match:
                 session = self.server.hub.get(match[1], urllib.parse.unquote(match[2]))
-                self.response_headers()
-                self.wfile.write(b'{"session":' + json.dumps(web_detail(self.server.hub, session), ensure_ascii=False).encode() + b',"messages":[')
-                count = 0
-                for item in self.server.hub.transcript(session):
-                    data = json.dumps(item, ensure_ascii=False).encode()
-                    self.wfile.write((b"," if count else b"") + data)
-                    count += 1
-                self.wfile.write(b'],"messageCount":' + str(count).encode() + b'}')
-                return
+                return self.send_json(web_conversation(self.server.hub, session, urllib.parse.parse_qs(url.query).get("tail", [""])[0]))
             if url.path == "/i18n.js":
                 from mixhub.i18n import web_script
 

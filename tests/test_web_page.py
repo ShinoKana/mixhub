@@ -245,3 +245,66 @@ def test_no_web_text_is_left_over():
 
 def test_reply_link_text():
     assert [i18n.t("web.reply", lang) for lang in ("en", "zh", "ja")] == ["Reply in Claude", "在 Claude 里回复", "Claude で返信"]
+
+
+def test_tailscale_serve_lets_in_one_account(hub):
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    httpd.hub = hub
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    host, me = "box.example.ts.net:8445", "me@example.com"
+
+    def status(user=None, write=False, **headers):
+        headers = {"Host": host, **({"Tailscale-User-Login": user} if user else {}), **headers}
+        data = b'{"pinned": true}' if write else None
+        path = f"/api/sessions/claude/{SID}/pin" if write else "/api/sessions"
+        req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_port}{path}", data=data,
+                                     headers={**headers, **({"Content-Type": "application/json"} if write else {})})
+        try:
+            with urllib.request.urlopen(req) as res:
+                return res.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    try:
+        assert status(me) == 403  # off unless configured
+        httpd.remote = {"host": host, "user": me}
+        assert status(me) == 200
+        assert status(me, write=True, Origin="https://" + host) == 200
+        assert status(me, Origin="https://evil.example") == 403
+        assert status("other@example.com") == 403
+        assert status() == 403  # tagged devices and direct requests carry no login
+        assert status(me, Host="evil.example") == 403
+        for broken in ({"host": host}, {"host": host, "user": ""}, {"host": "", "user": me}, "yes", None):
+            httpd.remote = broken
+            assert status(me) == 403 and status() == 403
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_long_conversation_comes_a_piece_at_a_time(hub, call):
+    path = Path(hub.home) / f".claude/projects/-work-app/{SID}.jsonl"
+    rows = []
+    for n in range(1500):
+        rows += [{"type": "user", "cwd": "/work/app", "message": {"role": "user", "content": f"question {n}"}},
+                 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "id": f"t{n}", "input": {"command": "x" * 9000}}]}},
+                 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": f"answer {n}"}]}}]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    hub.scanned = 0
+
+    def read(query=""):
+        _, data = call(f"/api/sessions/claude/{SID}{query}")
+        return data, [m["text"] for m in data["messages"] if m["kind"] == "message"]
+
+    data, texts = read()
+    assert texts[-1] == "answer 1499" and "question 0" not in texts and data["more"] is True
+    assert len(json.dumps(data)) < 500_000
+    assert max(len(m["text"]) for m in data["messages"]) <= 4000
+    assert any(m.get("sourceTruncated") for m in data["messages"] if m["role"] == "tool")
+    more, longer = read("?tail=1048576")
+    assert longer[-len(texts):] == texts and len(longer) > len(texts) and more["more"] is True
+    whole, all_texts = read("?tail=33554432")
+    assert all_texts[0] == "question 0" and len(all_texts) == 3000 and whole["more"] is False
+    for bad in ("?tail=x", "?tail=-1", "?tail=0"):
+        assert read(bad)[1] == texts
+

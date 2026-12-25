@@ -365,8 +365,9 @@ class TranscriptMixin:
 
     TAIL_PROMPT_MAX_BYTES = 8 * 1024 * 1024
 
-    def transcript_window(self, session, tail_bytes=131072):
-        """Fast tail-first transcript reader: reads only last `tail_bytes` (auto-expanding once if <20 msgs)."""
+    def transcript_window(self, session, tail_bytes=131072, head=True):
+        """Fast tail-first transcript reader: reads only last `tail_bytes` (auto-expanding once if <20 msgs). `head` puts
+        the first few lines before it, so the first prompt is always there."""
         if session.get("tool") == "opencode":
             return list(self.transcript(session)), False
         path = session.get("path")
@@ -387,7 +388,7 @@ class TranscriptMixin:
                 with open(path, "rb") as f:
                     head_chunk = f.read(16384)
                     head_end = head_chunk.rfind(b"\n")
-                    head_lines = head_chunk[:head_end + 1].splitlines() if head_end != -1 else []
+                    head_lines = head_chunk[:head_end + 1].splitlines() if head and head_end != -1 else []
                     f.seek(max(0, size - cur_tail), os.SEEK_SET)
                     tail_chunk = f.read()
             except OSError:

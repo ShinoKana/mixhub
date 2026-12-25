@@ -46,7 +46,7 @@ const session = (id, extra = {}) => ({id, tool: 'claude', title: 'Title ' + id, 
   pinned: false, section: 'active', state: 'seen', ...extra});
 
 // `sessions()` and `messages()` are read on every request, so a test can change what the server says.
-async function page({sessions = () => [], messages = () => [], detail = {}, listing = {}, quota = [], language = 'en', languages, storage = {}, phone = false, hash = '', post} = {}) {
+async function page({sessions = () => [], messages = () => [], detail = {}, conversation = {}, listing = {}, quota = [], language = 'en', languages, storage = {}, phone = false, hash = '', post} = {}) {
   const els = {}, requests = [], copied = [], intervals = [], store = new Map(Object.entries(storage)), entries = [{state: null, hash}];
   const el = id => (els[id] ||= new El());
   const documentElement = new El('html'), docListeners = new El(), win = new El();
@@ -67,7 +67,7 @@ async function page({sessions = () => [], messages = () => [], detail = {}, list
     const reply = write && post ? post(url)
       : write ? {ok: true}
       : url === '/api/quota' ? {items: quota}
-      : url.startsWith('/api/sessions/') ? {session: {...sessions().find(s => url.endsWith(s.id)), ...detail}, messages: messages(), messageCount: messages().length}
+      : url.startsWith('/api/sessions/') ? {session: {...sessions().find(s => url.split('?')[0].endsWith(s.id)), ...detail}, messages: messages(), messageCount: messages().length, ...conversation}
       : {sessions: sessions(), counts: {live: 1}, warnings: [], host: 'box', machines: [], ...listing};
     return {ok: true, status: 200, json: async () => reply};
   };
@@ -254,6 +254,29 @@ test('a conversation opens at its end and follows new replies, unless you scroll
   assert.deepEqual([reads(), scroller.scrollTop], [2, 3400]);
   updatedAt += 10; scroller.scrollTop = 100; await p.tick();
   assert.deepEqual([reads(), scroller.scrollTop], [2, 100], 'no reload under your feet');
+});
+
+test('a long conversation offers the earlier part and keeps your place', async () => {
+  const p = await page({sessions: () => [session('a')], messages: () => [{role: 'assistant', kind: 'message', text: 'm'}], conversation: {more: true, tail: 1000}});
+  const scroller = p.el('transcript');
+  Object.assign(scroller, {scrollHeight: 3000, clientHeight: 600});
+  await p.open(0);
+  assert.equal(p.requests.at(-1), '/api/sessions/claude/a');
+  assert.ok(!p.el('reader-meta').textContent.includes('msgs'), 'the count is of the part shown');
+  scroller.scrollTop = 0;
+  const earlier = p.el('messages').find('load-more');
+  Object.defineProperty(p.el('messages'), 'replaceChildren', {value(...nodes) {this.children = [...nodes]; scroller.scrollHeight = 9000;}});
+  await earlier.fire('click'); await settle();
+  assert.equal(p.requests.filter(r => r.startsWith('/api/sessions/claude/a')).at(-1), '/api/sessions/claude/a?tail=4000');
+  assert.equal(scroller.scrollTop, 6000);
+});
+
+test('an unchanged list is not drawn again', async () => {
+  let title = 'One';
+  const p = await page({sessions: () => [session('a', {title})]});
+  const row = () => p.el('session-list').children.at(-1), first = row();
+  await p.tick(); assert.equal(row(), first);
+  title = 'Two'; await p.tick(); assert.notEqual(row(), first);
 });
 
 test('the markup offers a filter per agent and nothing that writes to a session', () => {

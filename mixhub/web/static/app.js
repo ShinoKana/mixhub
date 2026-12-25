@@ -6,7 +6,7 @@ const PROVIDER_TOOLTIPS = {claude: 'Claude Code', codex: 'OpenAI Codex CLI', agy
 const BRAND_COLORS = {claude: '#D78787', codex: '#DDD6FE', agy: '#9B72CB', opencode: '#B7B1B1', deepseek: '#00afff'};
 const state = {sessions: [], activeSession: null, sidebarCollapsed: false, filter: {tool: 'all', query: '', showTemp: false}, lastError: null};
 let messages = [], rendered = [], userTurns = [], activeTurnIdx = -1, matches = [], matchIndex = -1;
-let selectedKey = '', limit = 60, readSequence = 0, listSequence = 0, loading = false, toastTimer, searchTimer;
+let selectedKey = '', limit = 60, readSequence = 0, listSequence = 0, loading = false, toastTimer, searchTimer, listDrawn = '';
 
 const key = s => s.tool + ':' + s.id;
 const endpoint = s => '/api/sessions/' + s.tool + '/' + encodeURIComponent(s.id);
@@ -227,14 +227,16 @@ async function refresh() {
   $('live-stats').title = mb > 0 ? t('web.live_mem_title', {mem: mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB'}) : '';
   renderMachines(data.machines);
   $('source-warning').hidden = !data.warnings.length; $('source-warning').textContent = data.warnings.join('  ');
-  renderList();
+  // Rebuilding a hundred rows every 5 s makes a phone stutter: only when something in them, or an age, changed
+  const drawn = JSON.stringify([data.sessions, Math.floor(Date.now() / 60000)]);
+  if (drawn !== listDrawn) {listDrawn = drawn; renderList();}
   const shown = state.activeSession, current = shown && data.sessions.find(s => key(s) === selectedKey);
   if (!current) return;
   const scroller = $('transcript'), atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   const changed = !loading && current.updatedAt !== shown.updatedAt;
-  state.activeSession = {...current, messageCount: shown.messageCount, resumeCommand: shown.resumeCommand}; renderHeader();
+  state.activeSession = {...current, messageCount: shown.messageCount, resumeCommand: shown.resumeCommand, more: shown.more}; renderHeader();
   // A new reply in the open session: follow it, unless you scrolled up to read or are searching the transcript
-  if (changed && atEnd && !$('transcript-query').value) select(current, {follow: true}).catch(failed);
+  if (changed && atEnd && !$('transcript-query').value) select(state.activeSession, {follow: true}).catch(failed);
 }
 
 // --- conversation ---
@@ -243,7 +245,7 @@ function renderHeader() {
   const s = state.activeSession;
   $('reader-badge').replaceChildren(badgeElement(s));
   $('reader-title').textContent = $('reader-title').title = s.title;
-  $('reader-meta').textContent = [shortPath(s.cwd), loading ? t('web.loading') : t('web.msgs', {n: s.messageCount}), [s.model, s.reasoningEffort].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+  $('reader-meta').textContent = [shortPath(s.cwd), loading ? t('web.loading') : s.more ? '' : t('web.msgs', {n: s.messageCount}), [s.model, s.reasoningEffort].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
   $('reply-link').hidden = !s.replyUrl; $('reply-link').href = s.replyUrl || '';
   $('copy-resume').hidden = !s.resumeCommand;
 }
@@ -315,11 +317,13 @@ function jumpToTurn(n) {
   rendered[userTurns[Math.max(0, Math.min(userTurns.length - 1, n))].msgIdx].scrollIntoView({block: 'start'});
   updateTurn();
 }
-// `follow`: reload the open session for a new reply, without the loading placeholder
-async function select(session, {follow = false} = {}) {
-  const seq = ++readSequence, before = follow ? state.activeSession : {};
+// `follow`: reload the open session for a new reply, without the loading placeholder. `tail`: how much of its end to
+// read (as the server says), when more than the usual piece was asked for with "Load earlier".
+async function select(session, {follow = false, tail = 0} = {}) {
+  const seq = ++readSequence, before = follow ? state.activeSession : {}, scroller = $('transcript');
+  const fromEnd = tail ? scroller.scrollHeight - scroller.scrollTop : 0;
   selectedKey = key(session); loading = true;
-  state.activeSession = {...session, messageCount: before.messageCount || 0, resumeCommand: before.resumeCommand};
+  state.activeSession = {...session, messageCount: before.messageCount || 0, resumeCommand: before.resumeCommand, more: before.more};
   if (!follow) {
     messages = []; rendered = []; $('transcript-query').value = ''; searchTranscript(); buildTurnRail();
     $('messages').replaceChildren(make('div', 'transcript-empty', t('web.transcript.loading')));
@@ -328,9 +332,10 @@ async function select(session, {follow = false} = {}) {
   renderHeader(); renderList();
   localStorage.setItem('hub.selected', selectedKey);
   try {
-    const data = await api(endpoint(session)); if (seq !== readSequence) return;
-    messages = data.messages; rendered = []; loading = false; state.activeSession = {...data.session, messageCount: data.messageCount};
+    const data = await api(endpoint(session) + (tail ? '?tail=' + tail : '')); if (seq !== readSequence) return;
+    messages = data.messages; rendered = []; loading = false; state.activeSession = {...data.session, messageCount: data.messageCount, more: data.more};
     const container = $('messages'); container.replaceChildren();
+    if (data.more) container.append(button(t('web.transcript.earlier'), () => select(state.activeSession, {follow: true, tail: data.tail * 4}).catch(failed), 'load-more'));
     let group = null, speaker = '';  // the agent's name shows once per reply, however many tool runs split it
     for (let start = 0; start < messages.length; start += 80) {
       if (seq !== readSequence) return;
@@ -349,8 +354,9 @@ async function select(session, {follow = false} = {}) {
       container.append(fragment); if (messages.length > 80) await new Promise(resolve => setTimeout(resolve, 0));
     }
     if (seq !== readSequence) return;
-    container.append(messages.length ? make('div', 'history-end', t('web.transcript.count', {n: messages.length})) : make('div', 'transcript-empty', t('web.transcript.none')));
-    renderHeader(); $('transcript').scrollTop = $('transcript').scrollHeight; buildTurnRail(); state.lastError = null;  // the latest turn, as in the terminal
+    if (!messages.length) container.append(make('div', 'transcript-empty', t('web.transcript.none')));
+    else if (!data.more) container.append(make('div', 'history-end', t('web.transcript.count', {n: messages.length})));
+    renderHeader(); scroller.scrollTop = scroller.scrollHeight - fromEnd; buildTurnRail(); state.lastError = null;  // the latest turn, as in the terminal
   } catch (error) {if (seq !== readSequence) return; loading = false; $('messages').textContent = t('web.read_failed', {error: error.message}); renderHeader(); throw error;}
 }
 function highlightElement(root, query) {

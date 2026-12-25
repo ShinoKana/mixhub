@@ -9,6 +9,7 @@ import urllib.request
 
 from mixhub.core.env import env
 from mixhub.hub.hub import Hub
+from mixhub.core.prefs import load_preferences
 from mixhub.web.handler import Handler
 
 
@@ -34,6 +35,7 @@ def main():
         sys.exit(2)
     server.daemon_threads = True
     server.hub = Hub(home=env("AGENT_HOME"))
+    server.remote = load_preferences().get("web_remote")
     print("MixHub (Agent Session Hub) http://127.0.0.1:%d" % server.server_port, flush=True)
     try:
         server.serve_forever(poll_interval=0.2)
