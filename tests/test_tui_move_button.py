@@ -3,9 +3,11 @@ import json
 import os
 import shlex
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -145,6 +147,62 @@ class MoveButtonTest(TP.PeersTuiTest):
         self.assertEqual(line("Remote", ["Work"])[0], " · Remote ⇢ Work")
         self.assertEqual(line("Work", ["Remote"], True)[0], " · Remote ⇠ Work")
         self.assertEqual(line("Work", ["A", "Z"])[0], " · Work ⇢ A  ⇢ Z")
+
+    def test_a_header_opened_from_the_other_machine_never_shows_the_arrow_the_wrong_way(self):
+        from mixhub.move import remote_cmds as R
+        app = self.header_app()
+        app._isolated_state = False
+        views, asked = [], []
+
+        def tmux(argv, **kw):
+            asked.append(argv)
+            return SimpleNamespace(returncode=0, stdout="\n".join("\t".join(v) for v in views))
+
+        def tick(after=0.0):  # one turn of the header's loop, `after` seconds later
+            clock[0] += after
+            app._check_seen_from_peer()
+            return "".join(t for t, _ in self.machines(app))
+        clock = [1000.0]
+        marker = str(self.home / "peer_views" / "latest")
+        with patch.object(R, "peer_view_marker", lambda: marker), patch.object(R.subprocess, "run", tmux), \
+                patch.object(R.seen_from_peer, "__defaults__", (tmux,)), patch.dict(os.environ, {"TMUX_PANE": "%5"}), \
+                patch("mixhub.tui.hubtui.peers_view.time.monotonic", lambda: clock[0]):
+            self.assertEqual(tick(), "·Work⇢ Remote")
+            self.assertEqual(asked, [])  # nothing was ever opened from there: tmux is not asked
+            R.note_peer_view("w-claude-another-one")
+            self.assertEqual(tick(0.1), "·Work⇢ Remote")  # some other window: this header stays as it is
+            views.append(("%5", "pool", "0", "1"))
+            R.note_peer_view(f"w-claude-{LOCAL_ID[:12]}")
+            before = len(asked)
+            self.assertEqual(tick(0.1), "")  # being opened from there: no arrow until it is known
+            self.assertEqual(len(asked), before)
+            self.assertEqual(tick(0.4), "")  # tmux has not put it on their screen yet
+            views[0:0] = [("%5", "view-ab12", "1", "1")]
+            self.assertEqual(tick(0.4), "·Remote ⇠Work")
+            self.assertEqual(len(asked), before + 2)
+            self.assertEqual(tick(0.4), "·Remote ⇠Work")
+            self.assertEqual(len(asked), before + 2)  # known: back to one look every 3 s
+
+    def test_a_quiet_header_wakes_when_a_window_is_opened_from_the_other_machine(self):
+        from mixhub.move import remote_cmds as R
+        app = self.header_app()
+        app._isolated_state = False
+        marker = str(self.home / "peer_views" / "latest")
+        r, w = os.pipe()
+        try:
+            with patch.object(R, "peer_view_marker", lambda: marker), patch("sys.stdin", os.fdopen(r)), \
+                    patch.object(type(app), "_sync_terminal_size"):
+                threading.Timer(0.3, R.note_peer_view, ("w-claude-x",)).start()
+                t0 = time.monotonic()
+                app._wait_reader_event_kqueue()
+                self.assertLess(time.monotonic() - t0, 1.5)
+                app._seen_from_peer = None  # not known yet: look again soon (`time.sleep` here means the wait failed)
+                with patch("mixhub.tui.hubtui.loop.time.sleep") as failed:
+                    app._wait_reader_event_kqueue()
+                failed.assert_not_called()
+                self.assertLess(time.monotonic() - t0, 1.5)
+        finally:
+            os.close(w)
 
     def test_header_machine_click_opens_m_window(self):
         app = self.header_app()
@@ -321,6 +379,70 @@ class MoveButtonTest(TP.PeersTuiTest):
             self.drawn_texts(app)
             self.labels(app)
         ld.assert_not_called()
+
+    # --- the row while and after its session moves --------------------------------------------------------
+    def section_of(self, app, title):
+        out, label = [], ""
+        for r in app._sidebar_display_rows():
+            if r["kind"] == "header":
+                label = r["label"]
+            elif r["kind"] == "session" and r["session"]["title"] == title:
+                out.append((label, r["idx"] == app.selected_idx))
+        return out
+
+    def test_a_moved_row_stays_in_active_and_selected(self):
+        t0 = time.time()
+        row = {**self.local_row(), "title": "Moving", "inWorkingSet": True}
+        moved = Path(self.root) / "data" / "moved"
+        moved.mkdir(parents=True)
+        peer = lambda at, *rows: P.write_cache("Remote", {"ok": True, "host": "Remote", "sessions": [raw(), *rows],
+                                                          "fetchedAt": at}, cache_dir=self.cache)
+        app = self.make()
+        app.state_root = str(self.root)
+        wrote = []
+
+        def step(**now):
+            row.update(now)
+            app.refresh_data(force=True)
+            return self.section_of(app, "Moving")
+        with patch.object(app.hub, "listing", lambda q: {"sessions": [dict(row)], "counts": {}}), \
+                patch.object(app, "_write_active_selection", lambda s, **k: wrote.append(s["id"])):
+            step()
+            app.selected_idx = next(i for i, s in enumerate(app.sessions) if s["id"] == LOCAL_ID)
+            self.assertEqual(step(), [("Active", True)])
+            (moved / f"{LOCAL_ID}.json").write_text(json.dumps({"to": "Remote", "at": t0 + 1, "role": "source", "state": "moving"}))
+            (moved / f"{LOCAL_ID}.progress").write_text(json.dumps({"at": time.time()}))
+            asleep = dict(isLive=False, inWorkingSet=False, agentState="dormant")
+            self.assertEqual(step(**asleep), [("Active", True)])  # stopped here, not running there yet
+            arriving = raw(LOCAL_ID, title="Moving", isLive=False, inWorkingSet=False, agentState="dormant", movedAway=True)
+            peer(t0 + 5, arriving)  # a poll in the middle of it sees the locked copy arrive
+            self.assertEqual(step(), [("Active", True)])
+            app._peer_poller.poke.reset_mock()
+            (moved / f"{LOCAL_ID}.json").write_text(json.dumps({"to": "Remote", "at": t0 + 9, "role": "source"}))
+            (moved / f"{LOCAL_ID}.progress").unlink()
+            peer(t0 + 5)
+            self.assertEqual(step(), [("Active", True)])  # done, but the peer's list is from before that
+            app._peer_poller.poke.assert_called_once()    # ask it now instead of at the next poll
+            self.assertEqual(wrote, [])
+            peer(t0 + 10, raw(LOCAL_ID, title="Moving"))
+            self.assertEqual(step(), [("Active", True)])
+            self.assertEqual(app.current_session()["id"], f"peer:Remote:claude:{LOCAL_ID}")
+            self.assertEqual(step(), [("Active", True)])
+            self.assertEqual(wrote, [f"peer:Remote:claude:{LOCAL_ID}"])
+            peer(t0 + 20)  # closed there since, and no longer listed: the copy here is an old session
+            self.assertEqual(step(), [("Recent", True)])
+            self.assertEqual(app.current_session()["id"], LOCAL_ID)
+
+    def test_a_session_moved_back_stays_selected(self):
+        row = {**self.local_row(), "title": "Back"}
+        app = self.make(sessions=[raw(LOCAL_ID, title="Back")])
+        app.selected_idx = next(i for i, s in enumerate(app.sessions) if s.get("_peer"))
+        P.write_cache("Remote", {"ok": True, "host": "Remote", "fetchedAt": time.time(),
+                                 "sessions": [raw(LOCAL_ID, title="Back", isLive=False, movedAway=True)]}, cache_dir=self.cache)
+        with patch.object(app.hub, "listing", lambda q: {"sessions": [dict(row)], "counts": {}}):
+            app.refresh_data(force=True)
+        self.assertEqual(self.section_of(app, "Back"), [("Active", True)])
+        self.assertEqual(app.current_session()["id"], LOCAL_ID)
 
     # --- interrupted / incoming markers ------------------------------------------------------------------
     def mark_rec(self, app, sid=LOCAL_ID, **rec):

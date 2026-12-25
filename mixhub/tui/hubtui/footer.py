@@ -39,26 +39,34 @@ def format_mem(used, total, pressure, *, decimals: bool = True, with_total: bool
     return f"{_gib(used, decimals)}G{mark}"
 
 
-def machine_cells(name: str, st: dict, limit: int) -> list:
-    """`(column, text, role)` cells of one machine row: `   Work  18% 39.4/48G`. Name at col 3 (5 wide), CPU right-aligned
-    ending at col 12, memory from col 14; `limit` is the first column the row may not use. `role` is `name`, `dim`,
+def machine_name_width(names, limit: int) -> int:
+    """Columns the machine rows give their names, the same for all of them. Up to 7 come before the memory's decimal and
+    total, more only where the longest `121.5/128G!!` still fits; `limit` is the lowest one `machine_cells` gets."""
+    room = max(5, min(7, limit - 14), limit - 21)
+    return max(1, min(room, max(disp_width(n) for n in names)))
+
+
+def machine_cells(name: str, st: dict, limit: int, name_w: int) -> list:
+    """`(column, text, role)` cells of one machine row: `   Work  18% 39.4/48G`. Name at col 3 (`name_w` wide), CPU
+    right-aligned in 4 columns, then the memory; `limit` is the first column the row may not use. `role` is `name`, `dim`,
     `cpu` (text ends in the percent, colored by it) or `mem` (colored by the kernel pressure only). A narrow row drops
     the decimal, then the total; a state with no fresh numbers says only what is going on."""
-    cells = [(3, disp_trunc(name, 5), "name")]
+    cpu_x, mem_x = name_w + 4, name_w + 9
+    cells = [(3, disp_trunc(name, name_w), "name")]
     state = st.get("state")
     if state != "ok":
         label = {"connecting": "connecting", "nodata": "no data"}.get(state)
         if label is None:
             age = st.get("age")
             label = state if age is None else f"{state} {_age_short(age)}"
-        cells.append((9, disp_trunc(label, max(1, limit - 9)), "dim"))
+        cells.append((cpu_x, disp_trunc(label, max(1, limit - cpu_x)), "dim"))
         return cells
     cpu = st.get("cpu")
-    cells.append((9, "--%".rjust(4) if cpu is None else f"{cpu}%".rjust(4), "cpu"))
+    cells.append((cpu_x, "--%".rjust(4) if cpu is None else f"{cpu}%".rjust(4), "cpu"))
     for decimals, with_total in ((True, True), (False, True), (False, False)):
         mem = format_mem(st.get("used"), st.get("total"), st.get("pressure"), decimals=decimals, with_total=with_total)
-        if 14 + disp_width(mem) <= limit:
-            cells.append((14, mem, "mem"))
+        if mem_x + disp_width(mem) <= limit:
+            cells.append((mem_x, mem, "mem"))
             break
     return cells
 
@@ -113,16 +121,18 @@ class FooterMixin:
         """Memory is colored by the kernel's pressure alone, however full it is; unknown pressure is dim."""
         return curses.color_pair({1: P_STAT_T1, 2: P_STAT_T3, 4: P_STAT_T4}.get(pressure, P_DIM))
 
-    def _draw_machine_row(self, y: int, name: str, st: dict, left_w: int, *, toggle: str | None = None, web: bool = False,
-                          hx: int = -1, hy: int = -1) -> None:
-        """One machine row (the peer or this one); this one also carries the quota toggle and the `↗ web` link."""
+    def _draw_machine_row(self, y: int, name: str, st: dict, left_w: int, names: tuple, *, toggle: str | None = None,
+                          web: bool = False, hx: int = -1, hy: int = -1) -> None:
+        """One machine row (the peer or this one, `names` are both); this one also carries the quota
+        toggle and the `↗ web` link."""
         web_x = left_w - 2 - disp_width(WEB_LINK_LABEL)
+        name_w = machine_name_width(names, web_x - 1)
         limit = web_x - 1 if web else left_w - 1
         try:
             if toggle:
                 hov = hy == y and 0 <= hx <= 2
                 self.stdscr.addstr(y, 1, toggle, (curses.color_pair(P_WHITE) | curses.A_BOLD) if hov else curses.color_pair(P_DIM))
-            for col, text, role in machine_cells(name, st, limit):
+            for col, text, role in machine_cells(name, st, limit, name_w):
                 if role == "cpu":
                     attr = self._cpu_attr(st.get("cpu"))
                 elif role == "mem":

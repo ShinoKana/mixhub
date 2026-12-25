@@ -369,7 +369,7 @@ def test_pool_agent_install_refuses_off_macos_before_touching_anything(tmp_path,
 
 
 def test_seen_from_peer_only_through_an_attach_from_there(tmp_path, monkeypatch):
-    marker = tmp_path / "data" / "peer_view"
+    marker = tmp_path / "data" / "peer_views" / "latest"
     monkeypatch.setattr(R, "peer_view_marker", lambda: str(marker))
     calls = []
 
@@ -382,11 +382,12 @@ def test_seen_from_peer_only_through_an_attach_from_there(tmp_path, monkeypatch)
     assert R.seen_from_peer("%5", run=run_with(there)) is False and calls == []  # no marker: tmux is not asked
     r = Rec()
     R.attach(SID, r.deps([sess()]), isatty=lambda: True, execvp=lambda f, a: None)
-    assert marker.exists()
+    assert R.peer_view()[0] == WIN  # which window, so that only its header has to look
+    assert [p.name for p in marker.parent.iterdir()] == ["latest"]
     assert R.seen_from_peer("%5", run=run_with(there)) is True
     assert R.seen_from_peer("%5", run=run_with(there, here)) is False  # on screen on this machine too
     assert R.seen_from_peer("%5", run=run_with(("%5", "pool", "0", "1"), there)) is True  # nobody attached here
-    assert R.seen_from_peer("%9", run=run_with(there, ("%9", "view-ab12", "1", "0"))) is False
+    assert R.seen_from_peer("%9", run=run_with(there, ("%9", "view-ab12", "1", "0"))) is None  # on no screen at all
     assert R.seen_from_peer("%5", run=run_with(here)) is False and marker.exists()  # the attach may still be starting
     os.utime(marker, (1, 1))
-    assert R.seen_from_peer("%5", run=run_with(here)) is False and not marker.exists()
+    assert R.seen_from_peer("%5", run=run_with(here)) is False and not marker.exists() and R.peer_view() is None

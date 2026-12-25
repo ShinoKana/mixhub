@@ -215,15 +215,42 @@ def main_view_follow(argv) -> int:
     return 0
 
 
+PEER_VIEW_STARTING_S = 15  # an attach this young may not be on screen yet
+
+
 def peer_view_marker() -> str:
-    """Exists while the other machine may be looking at a window here, so headers only ask tmux when it can matter."""
+    """Exists while the other machine may be looking at a window here, so headers only ask tmux when it can matter.
+    Alone in its folder: headers watch that folder, so an attach wakes them at once."""
     from mixhub.core.paths import STATE_ROOT
-    return os.path.join(STATE_ROOT, "data", "peer_view")
+    return os.path.join(STATE_ROOT, "data", "peer_views", "latest")
 
 
-def seen_from_peer(pane_id: str, run=subprocess.run) -> bool:
+def note_peer_view(window: str) -> None:
+    """The other machine is about to show `window`."""
+    marker = peer_view_marker()
+    folder = os.path.dirname(marker)
+    tmp = folder + ".tmp.%d" % os.getpid()
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(window)
+        os.replace(tmp, marker)
+    except OSError:
+        pass
+
+
+def peer_view() -> tuple | None:
+    """`(window, when)` of the last window opened from the other machine, or None."""
+    try:
+        with open(peer_view_marker(), encoding="utf-8") as f:
+            return f.read(), os.fstat(f.fileno()).st_mtime
+    except OSError:
+        return None
+
+
+def seen_from_peer(pane_id: str, run=subprocess.run) -> bool | None:
     """True when `pane_id` is on screen only through `mixhub attach` (a `view-…` session, which only the other machine
-    opens). Removes the marker once no such view is left."""
+    opens), None when it is on no screen. Removes the marker once no such view is left."""
     marker = peer_view_marker()
     try:
         age = time.time() - os.stat(marker).st_mtime
@@ -239,23 +266,18 @@ def seen_from_peer(pane_id: str, run=subprocess.run) -> bool:
         return False
     rows = [ln.split("\t") for ln in r.stdout.splitlines() if ln.count("\t") == 3]
     views = [v for v in rows if v[1].startswith("view-") and v[2] != "0"]
-    if not views and age > 15:  # younger: the attach that wrote it may still be starting
+    if not views and age > PEER_VIEW_STARTING_S:
         try:
             os.unlink(marker)
         except OSError:
             pass
     showing = {v[1].startswith("view-") for v in rows if v[0] == pane_id and v[2] != "0" and v[3] == "1"}
-    return showing == {True}
+    return showing == {True} if showing else None
 
 
 def _exec_attach(window: str, d: Deps, execvp) -> int:
     argv = attach_argv(window, pool=d.pool_session)
-    try:
-        os.makedirs(os.path.dirname(peer_view_marker()), exist_ok=True)
-        with open(peer_view_marker(), "w", encoding="utf-8"):
-            pass
-    except OSError:
-        pass
+    note_peer_view(window)
     os.environ.pop("TMUX", None)
     execvp(argv[0], argv)
     return 0

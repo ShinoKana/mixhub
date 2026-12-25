@@ -24,6 +24,7 @@ from mixhub.tui.badges import SPINNER_FRAMES, WORKING_DIAMOND_PERIOD
 from mixhub.tui.diag import log_tui_diag
 from mixhub.tui.drafts import save_unsent_draft
 from mixhub.tui.hubtui import evq
+from mixhub.tui.hubtui.peers_view import PEER_VIEW_RECHECK_S
 from mixhub.tui.screen_wake import ScreenWakeRepaint
 from mixhub.tui.quota import _QUOTA_SUMMARY_CACHE
 
@@ -347,7 +348,8 @@ class EventLoopMixin:
           1) `sys.stdin` (keyboard/mouse input)
           2) `os.path.dirname(ACTIVE_SEL_PATH)` (sidebar cursor changes)
           3) Active session's transcript file (live output appended)
-        Headers only watch the attention badge file; title metadata is polled every 2s.
+        Headers only watch the attention badge file and windows being opened from the other machine;
+        title metadata is polled every 2s.
         """
         kq = None
         dir_fd = -1
@@ -364,6 +366,11 @@ class EventLoopMixin:
                 # Avoid waking every header for streaming output or unrelated cache/log writes.
                 # Re-open on each wait to follow atomic replacements; missing files use the timer.
                 watch_paths = [self.attention_path]
+                if self._peer_cfg():
+                    from mixhub.move.remote_cmds import peer_view_marker
+                    peer_views = os.path.dirname(peer_view_marker())  # written when a window is opened from the peer
+                    os.makedirs(peer_views, exist_ok=True)
+                    watch_paths.append(peer_views)
             else:
                 sel_file = self._active_selection_path()
                 os.makedirs(os.path.dirname(sel_file), exist_ok=True)
@@ -424,6 +431,8 @@ class EventLoopMixin:
                     wait_timeout = min(wait_timeout, max(0.02, deadline - now_mono + 0.01))
             if getattr(self, "_zoom_check_inflight", False):
                 wait_timeout = min(wait_timeout, 0.18)
+            if is_header and getattr(self, "_seen_from_peer", False) is None:
+                wait_timeout = min(wait_timeout, PEER_VIEW_RECHECK_S)
             kq.control(evs, 0, 0)
             if self.reader_only and not getattr(self, "header_only", False):
                 try:
@@ -434,8 +443,6 @@ class EventLoopMixin:
                     pass
             if wait_timeout > 0.0:
                 kq.control([], 4, wait_timeout)
-            if is_header:
-                self._check_seen_from_peer()
             if note_until and note_until <= time.monotonic():
                 self._ver_hint_note = None  # nothing else redraws a quiet header: drop it and redraw once
                 self._dirty = True
@@ -526,6 +533,7 @@ class EventLoopMixin:
                 elif getattr(self, "header_only", False):
                     self._check_orphan_header_and_exit()
                     self._sync_header_session_meta()
+                    self._check_seen_from_peer()
                 elif self.sidebar_only:
                     self._sync_sidebar_selection()
                     if getattr(self, "_screen_wake", None) is not None:

@@ -166,6 +166,7 @@ class RefreshMixin:
                 fresh[pin_end:pin_end] = to_insert
         fresh = one_row_per_session(fresh, self._peer_session_rows())
         self._refresh_moved()
+        self._keep_moving_rows_in_place(fresh)
         if reorder or not self.sessions or filter_changed:
             self.sessions = fresh
         else:
@@ -190,6 +191,11 @@ class RefreshMixin:
                 else:
                     stable.append(rem)
             self.sessions = stable
+        if keep_id and self.sidebar_only:
+            shown_id = self._row_shown_for(keep_id)
+            if shown_id != keep_id:
+                keep_id = shown_id
+                self._write_active_selection(next(s for s in self.sessions if s["id"] == keep_id))
         self._last_filter_key = filter_key
         self.counts = data["counts"]
         self._last_refreshed_live_mem = self.counts.get("liveMemoryMB", 0.0)

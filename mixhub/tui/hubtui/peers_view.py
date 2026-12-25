@@ -16,12 +16,15 @@ import subprocess
 import sys
 import time
 
+from mixhub.core.session_rows import section_index
 from mixhub.core.textwidth import disp_width
 from mixhub.move import peers as _peers
+from mixhub.tmux.commands import hubpool_win_name
 from mixhub.tui.core.style import P_META, P_UNSEL, P_USER_BOX
 
 PEER_ID_PREFIX = "peer:"
 RECENT_NON_LIVE = 5
+PEER_VIEW_RECHECK_S = 0.3
 _NEW_TOOLS = ("claude", "codex", "agy")
 
 
@@ -324,6 +327,7 @@ class PeerViewMixin:
         """One listdir of `<state>/data/moved` per refresh (never per draw); empty unless peers are configured."""
         moved: dict = {}
         kinds: dict = {}
+        since: dict = {}
         if self._peer_cfg():
             d = os.path.join(self.state_root, "data", "moved")
             try:
@@ -342,7 +346,8 @@ class PeerViewMixin:
                         role = str(rec.get("role") or "source")
                         kinds[n[:-5]] = ("moving" if role == "source" and rec.get("state") == "moving"
                                          else "incoming" if role == "incoming" else "")
-                except (OSError, ValueError):
+                        since[n[:-5]] = float(rec.get("at") or 0.0)
+                except (OSError, ValueError, TypeError):
                     pass
         running = {}
         if any(kinds.values()):
@@ -351,7 +356,32 @@ class PeerViewMixin:
         if (moved, kinds, running) != (getattr(self, "_moved_map", None), getattr(self, "_moved_kind", None),
                                        getattr(self, "_move_running", None)):
             self._dirty = True
-        self._moved_map, self._moved_kind, self._move_running = moved, kinds, running
+        if since != getattr(self, "_moved_since", since):  # a move started or ended: the peer's list is out of date
+            self._peer_poke()
+        self._moved_map, self._moved_kind, self._move_running, self._moved_since = moved, kinds, running, since
+
+    def _keep_moving_rows_in_place(self, fresh: list) -> None:
+        """A session on its way to a peer runs nowhere for a moment. Its row stays in Active while the move works on it,
+        then until the peer has sent a list made after the move ended (from then on the peer's row says how it is)."""
+        since = getattr(self, "_moved_since", None)
+        if not since:
+            return
+        was_active = {s.get("id") for s in self.sessions if not s.get("_peer") and section_index(s) == 1}
+        for s in fresh:
+            sid = s.get("id")
+            if sid in since and sid in was_active and not s.get("_peer"):
+                listed = (getattr(self, "_peer_cached", None) or {}).get(self._moved_map[sid]) or {}
+                if sid in self._move_running or since[sid] > float(listed.get("lastGoodAt") or 0.0):
+                    s["inWorkingSet"] = True
+
+    def _row_shown_for(self, sid: str) -> str:
+        """The id of the row that stands for `sid` in the list: after a move it is the session's other copy."""
+        real = lambda i: i.split(":", 3)[-1] if i.startswith(PEER_ID_PREFIX) else i
+        same = [s for s in self.sessions if real(str(s.get("id") or "")) == real(sid)]
+        if not any(s["id"] != sid for s in same):
+            return sid
+        shown = [s["id"] for _, s in self._sidebar_pairs() if any(s is x for x in same)]
+        return sid if sid in shown or not shown else shown[0]
 
     def _peer_name_for(self, rec: dict) -> str:
         """The Preferences name of the machine a marker points to. A move started on the other machine records this
@@ -425,17 +455,26 @@ class PeerViewMixin:
         return name
 
     def _check_seen_from_peer(self) -> None:
-        """`--header`, on its timer: is the other machine the one looking at this window? No tmux call while nothing is
-        attached from there."""
+        """`--header`, each time it wakes: is the other machine the one looking at this window? None (no arrow) from the
+        moment it opens this window until tmux has it on screen. No tmux call while nothing is attached from there."""
         if not self._peer_cfg() or getattr(self, "_isolated_state", False):
             return
+        from mixhub.move.remote_cmds import PEER_VIEW_STARTING_S, peer_view, seen_from_peer
         now = time.monotonic()
-        if now - getattr(self, "_seen_from_peer_at", -99.0) < 3.0:
-            return
-        self._seen_from_peer_at = now
-        from mixhub.move.remote_cmds import seen_from_peer
-        seen = seen_from_peer(os.environ.get("TMUX_PANE") or "")
-        if seen != getattr(self, "_seen_from_peer", False):
+        seen = was = getattr(self, "_seen_from_peer", False)
+        view = peer_view()
+        starting = bool(view and view[0] == hubpool_win_name(self.current_session() or {"tool": ""})
+                        and time.time() - view[1] < PEER_VIEW_STARTING_S)
+        if view != getattr(self, "_peer_view", None):
+            self._peer_view = view
+            if starting:
+                seen, self._seen_from_peer_at = None, now
+        if now - getattr(self, "_seen_from_peer_at", -99.0) >= (3.0 if seen is not None else PEER_VIEW_RECHECK_S):
+            self._seen_from_peer_at = now
+            seen = seen_from_peer(os.environ.get("TMUX_PANE") or "")
+            if seen is None and not (was is None and starting):
+                seen = False
+        if seen != was:
             self._seen_from_peer = seen
             self._dirty = True
 
@@ -444,12 +483,16 @@ class PeerViewMixin:
         it. The machine you sit at is always on the left, and only the arrow turns: ` · Work ⇢ Remote` for a session
         here, ` · Work ⇠ Remote` for one on Remote (its header is drawn over there and seen here). With more machines:
         ` · Work ⇢ A  ⇢ B`. The bright name (`at`) is where the session runs; the click target stays dim until hovered,
-        or it reads as if the session were already there. Empty when it can't move or won't fit."""
+        or it reads as if the session were already there. Empty when it can't move, won't fit, or who
+        is looking is not known yet."""
         moves = [(a.split(":", 1)[1], a) for _, a in self.header_move_specs(s)]
         if not moves:
             return []
         own = self.own_machine_name()
-        if len(moves) == 1 and getattr(self, "_seen_from_peer", False):
+        seen_from_peer = getattr(self, "_seen_from_peer", False)
+        if len(moves) == 1 and seen_from_peer is None:
+            return []
+        if len(moves) == 1 and seen_from_peer:
             parts = [(" · ", "here"), (f"{moves[0][0]} ⇠", moves[0][1]), (" ", "here"), (own, "at")]
         else:
             parts = [(" · ", "here"), (own, "at"), (" ", "here")]

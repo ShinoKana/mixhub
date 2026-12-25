@@ -665,8 +665,9 @@ class DrawMixin:
                 if peer_m is not None:
                     # Two machines: one row each (the peer above this one); the quota above them
                     self._footer_machine_rows = 2
-                    self._draw_machine_row(h - 2, peer_m[0], peer_m[1], left_w)
-                    self._draw_machine_row(h - 1, self.own_machine_name(), self._local_machine_status(now_mono), left_w,
+                    names = (peer_m[0], self.own_machine_name())
+                    self._draw_machine_row(h - 2, names[0], peer_m[1], left_w, names)
+                    self._draw_machine_row(h - 1, names[1], self._local_machine_status(now_mono), left_w, names,
                                            toggle="▸" if q_collapsed else "▴", web=True, hx=hx, hy=hy)
                 else:
                     self._footer_machine_rows = 1

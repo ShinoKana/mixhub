@@ -250,31 +250,51 @@ class PeersTuiTest(unittest.TestCase):
         with patch("os.getloadavg", side_effect=AssertionError("load average")):
             self.put_system(app, [100, 50, 850, 0], now - 10)
             rows = self.footer_rows(app)
-            self.assertEqual(self.line(rows[28]), "   Remo…  --% 45.0/48G")
-            self.assertEqual(self.line(rows[29])[:23], " ▴ Lapt…  32% 14.8/16G!")
+            self.assertEqual(self.line(rows[28]), "   Remote  --% 45.0/48G")
+            self.assertEqual(self.line(rows[29])[:24], " ▴ Laptop  32% 14.8/16G!")
             self.assertEqual(rows[29][25][0], tui.WEB_LINK_LABEL)
             self.put_system(app, [200, 100, 1000, 0], now - 1)
-            self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo…  50% 45.0/48G")
+            self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remote  50% 45.0/48G")
 
     def test_memory_is_colored_by_pressure_not_by_how_full_it_is(self):
         app = self.make()
         self.put_system(app, [1, 1, 1, 0], time.time() - 1)  # 45 of 48 GB, pressure normal
         rows = self.footer_rows(app)
-        self.assertEqual(rows[28][14], ("45.0/48G", tui.P_STAT_T1 << 8))
-        self.assertEqual(rows[29][14], ("14.8/16G!", tui.P_STAT_T3 << 8))  # the local machine is under warn pressure
+        self.assertEqual(rows[28][15], ("45.0/48G", tui.P_STAT_T1 << 8))
+        self.assertEqual(rows[29][15], ("14.8/16G!", tui.P_STAT_T3 << 8))  # the local machine is under warn pressure
         self.put_system(app, [1, 1, 1, 0], time.time() - 1, pressure=4)
-        self.assertEqual(self.footer_rows(app)[28][14], ("45.0/48G!!", tui.P_STAT_T4 << 8))
+        self.assertEqual(self.footer_rows(app)[28][15], ("45.0/48G!!", tui.P_STAT_T4 << 8))
         self.put_system(app, [1, 1, 1, 0], time.time() - 1, pressure=None)
-        self.assertEqual(self.footer_rows(app)[28][14], ("45.0/48G?", tui.P_DIM << 8))
+        self.assertEqual(self.footer_rows(app)[28][15], ("45.0/48G?", tui.P_DIM << 8))
 
     def test_footer_offline_and_stale_show_no_numbers(self):
         app = self.make(ago=0)
-        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo… no data")  # an older peer: sessions only
+        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remote no data")  # an older peer: sessions only
         self.put_system(app, [1, 1, 1, 0], time.time() - 80)
-        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo… stale 80s")
+        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remote stale 80s")
         P.write_cache("Remote", {"ok": False, "error": "timeout", "fetchedAt": time.time()}, cache_dir=self.cache)
         app.refresh_data(force=True)
-        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remo… offline 80s")
+        self.assertEqual(self.line(self.footer_rows(app)[28]), "   Remote offline 80s")
+
+    def test_machine_names_get_the_room_there_is_and_both_rows_line_up(self):
+        from mixhub.tui.hubtui.footer import machine_cells, machine_name_width
+        ok = lambda used, total, pressure=1: {"state": "ok", "cpu": 100, "used": used * 1024, "total": total * 1024, "pressure": pressure}
+
+        def rows(names, width, sts=(ok(121.5, 128), ok(14.8, 16, 2))):
+            limits = (width - 1, width - 2 - 5 - 1)  # the lower row ends in `↗ web`
+            n = machine_name_width(names, min(limits))
+            out = [machine_cells(name, st, limit, n) for name, st, limit in zip(names, sts, limits)]
+            for cells, limit in zip(out, limits):
+                for (x, t, _), (x1, _, _) in zip(cells, cells[1:] + [(limit + 1, "", "")]):
+                    self.assertLess(x + tui.disp_width(t), x1)  # a space between two cells, nothing past the edge
+            self.assertEqual(*[[x for x, _, _ in cells] for cells in out])
+            return [[t for _, t, _ in cells] for cells in out]
+        self.assertEqual(rows(("Mini", "Mac"), 32), [["Mini", "100%", "121.5/128G"], ["Mac", "100%", "14.8/16G!"]])
+        self.assertEqual(rows(("Remote", "Laptop"), 32), [["Remote", "100%", "121.5/128G"], ["Laptop", "100%", "14.8/16G!"]])
+        self.assertEqual(rows(("Station", "Laptop"), 32), [["Station", "100%", "121.5/128G"], ["Laptop", "100%", "15/16G!"]])
+        self.assertEqual(rows(("Workstation", "Laptop"), 32)[0][0], "Workst…")  # a long name gives way to the numbers
+        self.assertEqual(rows(("Workstation", "Laptop"), 44), [["Workstation", "100%", "121.5/128G"], ["Laptop", "100%", "14.8/16G!"]])
+        self.assertEqual(rows(("Remote", "Laptop"), 28), [["Remote", "100%", "121.5/128G"], ["Laptop", "100%", "15G!"]])
 
     def test_footer_without_peers_keeps_the_single_machine_row_and_the_quota_place(self):
         app = self.make(peers=False)
@@ -287,8 +307,8 @@ class PeersTuiTest(unittest.TestCase):
         self.put_system(app, [1, 1, 1, 0], time.time() - 1, pressure=4, memoryUsedMiB=47.8 * 1024)
         for h in (16, 14, 12):
             rows = self.footer_rows(app, h=h)
-            self.assertIn("Remo…", self.line(rows[h - 2]))
-            self.assertIn("Lapt…", self.line(rows[h - 1]))
+            self.assertIn("Remote", self.line(rows[h - 2]))
+            self.assertIn("Laptop", self.line(rows[h - 1]))
             for r in rows.values():
                 for x, (text, _) in r.items():
                     self.assertLessEqual(x + tui.disp_width(text), 32)
@@ -331,8 +351,8 @@ class PeersTuiTest(unittest.TestCase):
         app._handle_mouse(parsed_event=(0, 6, 28, False))
         self.assertNotEqual(bool(app.footer_quota_collapsed), before)
         rows = self.footer_rows(app)
-        self.assertIn("Remo…", self.line(rows[28]))
-        self.assertIn("Lapt…", self.line(rows[29]))
+        self.assertIn("Remote", self.line(rows[28]))
+        self.assertIn("Laptop", self.line(rows[29]))
 
     def test_peer_session_rss_comes_through(self):
         app = self.make(sessions=[raw(rssMiB=812.4), raw("no-rss")])
