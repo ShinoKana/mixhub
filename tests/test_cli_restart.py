@@ -21,6 +21,7 @@ class FakeRun:
         self.viewed = set(viewed)
         self.pane_text = pane_text
         self.dead = False
+        self.respawn_fails = False
         self.dead_after_kill = dead_after_kill
 
     def __call__(self, argv, **kw):
@@ -33,6 +34,8 @@ class FakeRun:
             out = f"%5\t0\tpython -m mixhub.tui --header claude {SID}\n%6\t{int(self.dead)}\tzsh -c claude --resume {SID}; exec python -m mixhub.tui --on-exit claude\n"
         elif sub == "capture-pane":
             out = self.pane_text
+        elif sub == "respawn-pane":
+            self.dead = self.respawn_fails
         return mock.Mock(returncode=0, stdout=out)
 
 
@@ -143,6 +146,20 @@ class RestartTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.data, "hibernating", SID)))
         self.assertEqual(os.listdir(os.path.join(self.data, "cli_restart")), [])
         self.assertEqual(hub.scanned, 0)
+
+    def test_a_restart_that_leaves_a_dead_pane_is_not_a_success(self, _inst):
+        run = FakeRun()
+        run.respawn_fails = True
+
+        def gone(pid):
+            run.dead = True
+            return None
+
+        with mock.patch("mixhub.hub.cli_restart.inspect_live_process", side_effect=gone), \
+                mock.patch("mixhub.hub.cli_restart.os.kill", side_effect=ProcessLookupError):
+            res = R.restart_in_place(FakeHub(), session(), run=run, sleep=lambda _s: None)
+        self.assertFalse(res["ok"])
+        self.assertEqual(R.plain_reason(res["reason"]), "it did not start again; click the session to resume it")
 
     def test_a_process_that_will_not_stop_is_left_running(self, _inst):
         run = FakeRun()

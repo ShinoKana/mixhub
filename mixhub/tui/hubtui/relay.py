@@ -249,7 +249,7 @@ class RelayMixin:
                 if launch_cmd:
                     wrapped_launch_cmd = _commands._build_hubpool_cli_wrapper_cmd(to_tool, s["id"], new_wname, cwd, launch_cmd)
                     subprocess.run(
-                        ["tmux", "-L", "hubpool", "new-window", "-t", "pool:", "-n", new_wname, "-c", cwd, *env_args, wrapped_launch_cmd],
+                        ["tmux", "-L", "hubpool", "new-window", "-d", "-t", "pool:", "-n", new_wname, "-c", cwd, *env_args, wrapped_launch_cmd],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         env=env,

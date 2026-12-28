@@ -9,6 +9,7 @@ except ImportError:
     pty = None
 import select
 import signal
+import subprocess
 import sys
 
 try:

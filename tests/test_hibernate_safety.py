@@ -49,6 +49,16 @@ class HibernateSafetyTest(th.HubTest):
         p = Path(self.hub.state_path)
         return not p.exists() or "claude:" + C not in json.loads(p.read_text()).get("sessions", {})
 
+    def test_text_typed_but_not_sent_keeps_the_session_awake(self):
+        self.live_claude(**self.RESIDENT)
+        with patch.object(self.hub, "sleep_blockers", return_value=[]), patch("server.os.kill") as kill, \
+                patch.object(self.hub, "_typed_not_sent", return_value="half a question", create=True):
+            res = self.hub.action("claude", C, "hibernate", {})
+        self.assertFalse(res["ok"])
+        self.assertIn("not sent", res["error"])
+        kill.assert_not_called()
+        self.assertTrue(self.no_state())
+
     def test_single_hibernate_refuses_waiting_session_with_subagent(self):
         self.busy()
         with patch("server.os.kill") as kill:

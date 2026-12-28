@@ -139,7 +139,8 @@ def plain_reason(why: str) -> str:
         return next((text for key, text in _PLAIN if key in first), "it is busy")
     return {"unsent text in its prompt": "text typed but not sent", "up to date": "already up to date",
             "not running in a MixHub window": "it runs outside MixHub", "already restarting": "already restarting",
-            "still running": "it would not stop"}.get(why, why)
+            "still running": "it would not stop",
+            "did not start again": "it did not start again; click the session to resume it"}.get(why, why)
 
 
 def _lock(sid: str) -> str | None:
@@ -240,9 +241,13 @@ def restart_in_place(hub, s: dict, run=subprocess.run, sleep=time.sleep) -> dict
         inner = " ".join(shlex.quote(x) for x in _commands.interactive_resume_cmd(s))
         cmd = _commands._build_hubpool_cli_wrapper_cmd(tool, sid, wname, cwd, inner)
         _tmux(["respawn-pane", "-k", "-t", pane_id, "-c", cwd, cmd], run)
+        sleep(0.3)  # a command that can't start ends at once
+        cur = cli_pane(wname, run)
         _tmux(["set-option", "-p", "-u", "-t", pane_id, "remain-on-exit"], run)
         if hasattr(hub, "scanned"):
             hub.scanned = 0
+        if not cur or cur[1]:
+            return {"ok": False, "id": sid, "reason": "did not start again"}
         return {"ok": True, "id": sid, "from": behind[0], "to": behind[1], "window": wname}
     finally:
         _clear_hibernating(sid)

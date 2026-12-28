@@ -192,3 +192,17 @@ print("OK_MINUS_S")
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_filter_uses_no_name_it_never_imports():
+    """The filter swallows errors around its screen refresh, so a missing `import subprocess` went unnoticed."""
+    import ast
+    import builtins
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "mixhub" / "filters" / "agy_claude" / "main.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    bound = {a.asname or a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+    roots = {n.value.id for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)}
+    stored = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    args = {a.arg for n in ast.walk(tree) if isinstance(n, ast.arguments) for a in [*n.args, *n.kwonlyargs]}
+    assert roots - bound - stored - args - set(dir(builtins)) == set()

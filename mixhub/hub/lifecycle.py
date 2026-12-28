@@ -33,6 +33,7 @@ class LifecycleMixin:
         "identity_changed": "A process is no longer the one MixHub started; nothing was stopped",
         "kill_window_failed": "Could not close the session's tmux window; nothing was recorded",
         "pid_gone": "That process is gone (the session may have been resumed); nothing was put to sleep",
+        "unsent text in its prompt": "There is text typed but not sent in this session; send it or clear it first",
         "still_running": "The process did not exit; the session was not put to sleep",
     }
 
@@ -56,7 +57,8 @@ class LifecycleMixin:
     def hibernate_refusal(self, session, processes, proc_table=None):
         """The one pre-flight check for every sleep path (auto-sleep, or one session by hand): `None` if the session may
         be put to sleep, else a reason. Same rules as auto-sleep: MixHub's own windows only, a readable process table,
-        and no `sleep_blockers` (working/waiting, subagents, open tool calls, background tasks, user processes)."""
+        no `sleep_blockers` (working/waiting, subagents, open tool calls, background tasks, user processes), and no text
+        typed but not sent."""
         if not processes or not all(p.get("resident") for p in processes):
             return "not_mixhub_window"
         table = proc_table or self._fresh_proc_table()
@@ -65,7 +67,20 @@ class LifecycleMixin:
         blockers = self.sleep_blockers(session, proc_table=table)
         if blockers:
             return "busy: " + ", ".join(blockers[:3])
+        if self._typed_not_sent(session):
+            return "unsent text in its prompt"
         return None
+
+    def _typed_not_sent(self, session) -> str:
+        """What stands typed but not sent in the session's prompt: stopping the CLI would lose it. `""` if none, or if
+        the prompt can't be read."""
+        if "processes" in self.__dict__:  # processes stubbed out (tests): no window to look at
+            return ""
+        from mixhub.hub import cli_restart
+        from mixhub.tmux.commands import hubpool_win_name
+
+        pane = cli_restart.cli_pane(hubpool_win_name(session))
+        return (cli_restart.unsent_text(pane[0], session) or "") if pane and not pane[1] else ""
 
     def hibernate(self, session, processes, dry, keep_working_set=False):
         plan_procs = []

@@ -243,7 +243,7 @@ class SessionActionsMixin:
             if launch_cmd is not None:
                 env_args = _deepseek_window_env_args(env) if target == "deepseek" else []
                 subprocess.run(
-                    ["tmux", "-L", "hubpool", "new-window", "-t", "pool:", "-n", new_wname, "-c", cwd, *env_args, launch_cmd],
+                    ["tmux", "-L", "hubpool", "new-window", "-d", "-t", "pool:", "-n", new_wname, "-c", cwd, *env_args, launch_cmd],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     env=env,
