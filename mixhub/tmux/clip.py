@@ -17,6 +17,9 @@ import time
 
 FRESH_S = 5
 MAX_BYTES = 4 * 1024 * 1024
+# Connecting anew takes about a second, which is felt on every copy: keep the connection open for the next ones.
+SHARED_SSH = ("-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/mixhub-%C", "-o", "ControlPersist=8h",
+              "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2")
 _AUTO_BUFFER = re.compile(r"buffer\d+")  # scripts that paste into a session name their buffers
 
 
@@ -73,7 +76,7 @@ def viewed_over_ssh(run=subprocess.run) -> bool:
     while pid in procs and pid not in seen:
         seen.add(pid)
         parent, comm = procs[pid]
-        if comm.rsplit("/", 1)[-1].startswith("sshd"):
+        if comm.rsplit("/", 1)[-1].startswith(("sshd", "mosh-server")):
             return True
         pid = parent
     return False
@@ -96,8 +99,10 @@ def send_to_viewer(text: bytes, peers: list | None = None, run=subprocess.run) -
     peers = P.load_peers() if peers is None else peers
     if len(peers) != 1 or not viewed_over_ssh(run):  # with several there is no telling which one is looking
         return False
+    write = "if [ -x /usr/bin/pbcopy ]; then LC_CTYPE=UTF-8 /usr/bin/pbcopy; else %s; fi" % P.remote("mixhub clip --in")
+    ssh, *rest = P.ssh_argv(peers[0], write)
     try:
-        return run(P.ssh_argv(peers[0], P.remote("mixhub clip --in")), input=text, stdout=subprocess.DEVNULL,
+        return run([ssh, *SHARED_SSH, *rest], input=text, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=15).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False

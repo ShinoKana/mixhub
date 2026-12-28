@@ -39,6 +39,17 @@ def test_who_is_looking():
     assert not clip.viewed_over_ssh(runner())
 
 
+def test_mosh_counts_as_the_other_machine():
+    base = runner(inner="4\t50\tpool\n", outer="4\t12\thub\n")
+
+    def run(argv, **kw):
+        r = base(argv, **kw)
+        if argv[0] == "ps":
+            r.stdout = r.stdout.replace(b"sshd-session", b"mosh-server").replace(b"sshd", b"mosh-server")
+        return r
+    assert clip.viewed_over_ssh(run)
+
+
 def test_text_goes_to_the_other_machine_only_when_it_is_looking():
     sent = []
     text = "選んだ text".encode()
@@ -48,6 +59,17 @@ def test_text_goes_to_the_other_machine_only_when_it_is_looking():
     assert not clip.send_to_viewer(text, [], runner(inner="4\t9\tview-1\n", sent=sent))
     assert not clip.send_to_viewer(text, [PEER, {"name": "Third", "ssh": "third"}], runner(inner="4\t9\tview-1\n", sent=sent))
     assert len(sent) == 1
+
+
+def test_copies_in_a_row_share_one_connection():
+    sent = []
+    clip.send_to_viewer(b"text", [PEER], runner(inner="4\t9\tview-1\n", sent=sent))
+    argv = sent[0][0]
+    assert "ControlMaster=auto" in argv and any(a.startswith("ControlPersist=") for a in argv)
+    # a Mac on the other side writes its clipboard itself: starting MixHub there for it takes longer than the copy
+    assert "then LC_CTYPE=UTF-8 /usr/bin/pbcopy; else" in argv[-1]
+    # ssh takes the first value of an option: a link that died has to be noticed soon, not after a minute
+    assert next(a for a in argv if a.startswith("ServerAliveInterval=")) == "ServerAliveInterval=5"
 
 
 def test_the_agents_server_hooks_buffers_an_agent_writes():

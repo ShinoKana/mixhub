@@ -191,7 +191,7 @@ On the receiving machine a move writes the transcript under `~/.claude/projects/
 
 Moving is kept deliberately small and won't grow: no guessing which repos to carry, no choosing a machine by load, no moving other agents. If Claude Code gains its own machine-to-machine move, MixHub's will be removed, keeping only the lock and the machine letter on the row.
 
-Text you select in a session goes to this machine's clipboard. When you are looking at it over ssh from the other machine, it is sent to that machine's clipboard as well, if each lists the other under `peers`.
+Text you select in a session goes to this machine's clipboard. When you are looking at it over ssh or mosh from the other machine, it is sent to that machine's clipboard as well, if each lists the other under `peers`.
 
 **What to expect.** This part is experimental and has only been used between two Macs with one peer. Linux on either side, or more than one peer, is untested. Not supported: different user names or home folder paths on the two machines, and moving Codex, Antigravity or other agents. A move carries the conversation and its git repo, nothing else: files outside the repo, API keys, browser logins and scheduled jobs have to be on the other machine already. The transcript is sent in one go, so over a slow or unstable link a very long session (hundreds of MB) can fail; nothing is lost, run the move again on a better connection. Try `--dry-run` and a session you can spare first.
 
