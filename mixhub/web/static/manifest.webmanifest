@@ -1,0 +1,9 @@
+{
+  "name": "MixHub",
+  "short_name": "MixHub",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#161514",
+  "theme_color": "#161514",
+  "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png"}]
+}

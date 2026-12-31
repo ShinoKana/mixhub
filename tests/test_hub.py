@@ -748,7 +748,7 @@ class HubTest(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         # The root modules are shims now; the code they used to hold lives in the `mixhub` package
         package_files = tuple(str(p.relative_to(repo_root)) for p in sorted((repo_root / "mixhub").rglob("*.py")))
-        static_files = tuple(str(p.relative_to(repo_root)) for p in sorted((repo_root / "mixhub/web/static").iterdir()))
+        static_files = tuple(str(p.relative_to(repo_root)) for p in sorted((repo_root / "mixhub/web/static").iterdir()) if p.suffix != ".png")
         for rel in ("bin/hub", "bin/mixhub", "install.sh", *static_files, "tests/test_hub.py", *package_files):
             content = (repo_root / rel).read_text(encoding="utf-8")
             self.assertIsNone(emoji_re.search(content), f"Found forbidden emoji in {rel}")

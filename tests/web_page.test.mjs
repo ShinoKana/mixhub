@@ -46,7 +46,7 @@ const session = (id, extra = {}) => ({id, tool: 'claude', title: 'Title ' + id, 
   pinned: false, section: 'active', state: 'seen', ...extra});
 
 // `sessions()` and `messages()` are read on every request, so a test can change what the server says.
-async function page({sessions = () => [], messages = () => [], detail = {}, conversation = {}, listing = {}, quota = [], language = 'en', languages, storage = {}, phone = false, hash = '', post} = {}) {
+async function page({sessions = () => [], messages = () => [], detail = {}, conversation = {}, listing = {}, quota = [], language = 'en', languages, storage = {}, phone = false, hash = '', post, screen = {live: false}} = {}) {
   const els = {}, requests = [], copied = [], intervals = [], store = new Map(Object.entries(storage)), entries = [{state: null, hash}];
   const el = id => (els[id] ||= new El());
   const documentElement = new El('html'), docListeners = new El(), win = new El();
@@ -67,6 +67,7 @@ async function page({sessions = () => [], messages = () => [], detail = {}, conv
     const reply = write && post ? post(url)
       : write ? {ok: true}
       : url === '/api/quota' ? {items: quota}
+      : url.split('?')[0].endsWith('/screen') ? screen
       : url.startsWith('/api/sessions/') ? {session: {...sessions().find(s => url.split('?')[0].endsWith(s.id)), ...detail}, messages: messages(), messageCount: messages().length, ...conversation}
       : {sessions: sessions(), counts: {live: 1}, warnings: [], host: 'box', machines: [], ...listing};
     return {ok: true, status: 200, json: async () => reply};
@@ -75,9 +76,10 @@ async function page({sessions = () => [], messages = () => [], detail = {}, conv
     MIXHUB_I18N: {preference: language, default: 'en', strings}, matchMedia: q => ({matches: q.includes('max-width') ? phone : true, addEventListener() {}}),
     navigator: {languages, clipboard: {writeText: async text => copied.push(text)}}, addEventListener: (...a) => win.addEventListener(...a),
     setTimeout: (fn, ms) => {if (!ms) fn(); return 1;}, clearTimeout() {}, setInterval: (fn, ms) => intervals.push({fn, ms}), NodeFilter: {SHOW_TEXT: 4}};
+  context.crypto = crypto;
   context.window = context;
   vm.createContext(context);
-  for (const name of ['settings.js', 'markdown.js', 'app.js']) vm.runInContext(read('mixhub/web/static/' + name), context, {filename: name});
+  for (const name of ['settings.js', 'markdown.js', 'control.js', 'app.js']) vm.runInContext(read('mixhub/web/static/' + name), context, {filename: name});
   await settle();
   const cards = () => el('session-list').children.filter(c => c.classList.contains('session-card'));
   return {el, requests, copied, intervals, store, history, location, docListeners, documentElement, context, cards,
@@ -234,7 +236,7 @@ test('interface language: settings choice, then preference, then browser languag
 });
 
 test('the list refreshes every few seconds, and at once when the tab comes back', async () => {
-  const p = await page(), lists = () => p.requests.filter(r => r === '/api/sessions').length;
+  const p = await page(), lists = () => p.requests.filter(r => r.startsWith('/api/sessions?')).length;
   const before = lists();
   await p.tick();
   assert.equal(lists(), before + 1);
@@ -261,13 +263,13 @@ test('a long conversation offers the earlier part and keeps your place', async (
   const scroller = p.el('transcript');
   Object.assign(scroller, {scrollHeight: 3000, clientHeight: 600});
   await p.open(0);
-  assert.equal(p.requests.at(-1), '/api/sessions/claude/a');
+  assert.equal(p.requests.at(-1), '/api/sessions/claude/a?have=&tail=');
   assert.ok(!p.el('reader-meta').textContent.includes('msgs'), 'the count is of the part shown');
   scroller.scrollTop = 0;
   const earlier = p.el('messages').find('load-more');
   Object.defineProperty(p.el('messages'), 'replaceChildren', {value(...nodes) {this.children = [...nodes]; scroller.scrollHeight = 9000;}});
   await earlier.fire('click'); await settle();
-  assert.equal(p.requests.filter(r => r.startsWith('/api/sessions/claude/a')).at(-1), '/api/sessions/claude/a?tail=4000');
+  assert.equal(p.requests.filter(r => r.startsWith('/api/sessions/claude/a')).at(-1), '/api/sessions/claude/a?have=&tail=4000');
   assert.equal(scroller.scrollTop, 6000);
 });
 
@@ -279,10 +281,124 @@ test('an unchanged list is not drawn again', async () => {
   title = 'Two'; await p.tick(); assert.notEqual(row(), first);
 });
 
-test('the markup offers a filter per agent and nothing that writes to a session', () => {
+test('the markup offers a filter per agent and only the message box writes to a session', () => {
   const html = read('mixhub/web/static/index.html');
   assert.deepEqual([...html.matchAll(/data-filter="(\w+)"/g)].map(m => m[1]), ['all', 'claude', 'codex', 'opencode', 'agy', 'live', 'deepseek']);
   for (const id of [...html.matchAll(/href="#([\w-]+)"/g)].map(m => m[1])) assert.ok(html.includes(`<symbol id="${id}"`), id);
   const ids = new Set([...html.matchAll(/ id="([\w-]+)"/g)].map(m => m[1]));
-  for (const name of ['app.js', 'settings.js']) for (const [, id] of read('mixhub/web/static/' + name).matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(ids.has(id), `${name}: #${id}`);
+  for (const name of ['app.js', 'control.js', 'settings.js']) for (const [, id] of read('mixhub/web/static/' + name).matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(ids.has(id), `${name}: #${id}`);
+});
+
+const writing = (extra = {}) => ({listing: {canWrite: true}, phone: true, ...extra});
+const posts = p => p.requests.filter(r => r.startsWith('POST'));
+
+test('no message box unless the server allows writing', async () => {
+  const p = await page({sessions: () => [session('a')]});
+  await p.open(0);
+  assert.equal(p.el('composer').hidden, true);
+  const q = await page(writing({sessions: () => [session('a')]}));
+  assert.equal(q.el('composer').hidden, true, 'not on the list');
+  await q.open(0);
+  assert.equal(q.el('composer').hidden, false);
+});
+
+test('a message keeps its text and its id when it fails, and goes away when it is sent', async () => {
+  let reply = {ok: false, code: 'working'};
+  const p = await page(writing({sessions: () => [session('a')], post: () => reply}));
+  await p.open(0);
+  const box = p.el('message-box');
+  box.value = 'look again'; await box.fire('input');
+  assert.equal(p.store.get('hub.draft.claude:a'), 'look again');
+  await box.fire('keydown', {key: 'Enter'}); await settle();
+  assert.equal(posts(p).length, 0, 'Enter is a new line on a phone');
+  await p.el('message-send').fire('click'); await settle();
+  assert.equal(p.el('toast').textContent, strings.en['web.refused.working']);
+  assert.equal(box.value, 'look again');
+  reply = {ok: true};
+  await p.el('message-send').fire('click'); await settle();
+  assert.equal(posts(p).length, 2);
+  assert.equal(posts(p)[0], posts(p)[1], 'a retry is the same request');
+  assert.deepEqual([box.value, p.store.has('hub.draft.claude:a')], ['', false]);
+});
+
+test('unsent text belongs to its session', async () => {
+  const p = await page(writing({sessions: () => [session('a'), session('b')]})), box = p.el('message-box');
+  await p.open(0); box.value = 'for a'; await box.fire('input');
+  await p.open(1); assert.equal(box.value, '');
+  await p.open(0); assert.equal(box.value, 'for a');
+});
+
+test('a waiting session opens on its terminal, and a key names the menu on screen', async () => {
+  const p = await page(writing({sessions: () => [session('a', {state: 'wait_input'}), session('b')],
+    screen: {live: true, text: '\x1b[1mProceed?\x1b[0m\n\x1b[38;5;153m❯ 1. Yes\x1b[39m', menu: 'f1'}}));
+  await p.open(0);
+  const lines = p.el('screen').children;
+  assert.deepEqual([p.el('screen').hidden, ...lines.map(l => l.textContent)], [false, 'Proceed?', '❯ 1. Yes']);
+  assert.deepEqual([lines[0].children[0].className.trim(), lines[1].children[0].style.color], ['b', 'rgb(175,215,255)']);
+  await p.el('screen-keys').children.find(b => b.textContent === '1').fire('click'); await settle();
+  assert.deepEqual(posts(p), ['POST /api/sessions/claude/a/key {"key":"1","menu":"f1"}']);
+  await p.open(1);
+  assert.equal(p.el('screen').hidden, true);
+});
+
+test('a home-screen app comes back to the conversation it had open', async () => {
+  const sessions = () => [session('a'), session('b')];
+  const p = await page({sessions, phone: true, storage: {'hub.open': 'claude:b'}});
+  assert.equal(p.location.hash, '#session=b');
+  await p.el('back').fire('click'); await settle();
+  assert.equal(p.store.has('hub.open'), false);
+});
+
+test('rows the server names by number come from the list and the conversation already here', async () => {
+  let again = false;
+  const say = text => ({role: 'assistant', kind: 'message', text});
+  const p = await page({sessions: () => (again ? [1, session('a', {updatedAt: 1700000009})] : [session('a'), session('b')]), listing: {version: 'v1'},
+    messages: () => (again ? [0, say('new')] : [say('old')]), conversation: {version: 't1', tail: 7}});
+  await p.open(0);
+  again = true; await p.tick();
+  assert.deepEqual(p.cards().map(c => c.dataset.key), ['claude:b', 'claude:a']);
+  assert.ok(p.requests.includes('/api/sessions?have=v1'));
+  assert.equal(p.requests.at(-1), '/api/sessions/claude/a?have=t1&tail=7');
+  assert.deepEqual(p.run('messages.map(m => m.text)').join(), 'old,new');
+});
+
+test('a phone draws the list it had before the first answer', async () => {
+  const kept = JSON.stringify({sessions: [session('z')], canWrite: true});
+  const p = await page({phone: true, storage: {'hub.list': kept, 'hub.open': 'claude:z'}, listing: {sessions: [], error: 'x'}});
+  assert.equal(p.location.hash, '#session=z');
+  assert.ok(p.requests.some(r => r.startsWith('/api/sessions/claude/z')));
+});
+
+test("a chat relay's notes become a line under the message on a phone", async () => {
+  const p = await page({phone: true});
+  const note = raw => JSON.parse(p.run(`JSON.stringify(relayNote(${JSON.stringify(raw)}))`));
+  assert.deepEqual(note('[Chat·Home, answer with x --reply 1] [In reply to "ok [1]"] go on'), {text: 'go on', from: 'Chat·Home', quote: 'In reply to "ok [1]"'});
+  assert.deepEqual(note('[Chat·Home, answer with x] go on'), {text: 'go on', from: 'Chat·Home', quote: ''});
+  assert.deepEqual(note('[a whole message in brackets]'), {text: '[a whole message in brackets]'});
+  assert.deepEqual(note('[x] short tags stay'), {text: '[x] short tags stay'});
+});
+
+test('a conversation opened before is there at once, then brought up to date', async () => {
+  let answer = [{role: 'assistant', kind: 'message', text: 'first'}];
+  const p = await page({sessions: () => [session('a'), session('b')], messages: () => answer, phone: true});
+  await p.open(0); await p.el('back').fire('click'); await settle();
+  assert.equal(p.run("talks.has('claude:a')"), true);
+  answer = [{role: 'assistant', kind: 'message', text: 'second'}];
+  await p.open(0);
+  assert.equal(p.run('messages.map(m => m.text).join()'), 'second');
+});
+
+test('a keyboard answers the terminal on screen, and only while the box is empty', async () => {
+  const p = await page({sessions: () => [session('a')], listing: {canWrite: true}, screen: {live: true, text: '1. Yes', menu: 'm1', choices: []}});
+  await p.open(0);
+  const sent = () => p.requests.filter(r => r.startsWith('POST')).map(r => r.replace(/^POST \S+\/(\w+) /, '$1 ')).map(r => {const [way, ...body] = r.split(' '); const b = JSON.parse(body.join(' ')); return way + ':' + (b.key || b.text);});
+  const box = p.el('message-box'), press = async (key, more = {}) => {await box.fire('keydown', {key, ...more}); await settle();};
+  await press('Escape'); assert.deepEqual(sent(), []);
+  await p.el('screen-toggle').fire('click'); await settle();
+  await press('2'); await press('ArrowDown'); await press('Enter'); await press('Enter', {keyCode: 229});
+  assert.deepEqual(sent(), ['key:2', 'key:down', 'key:enter']);
+  box.value = 'word'; await press('Enter', {keyCode: 229}); await press('ArrowUp');
+  assert.equal(sent().length, 3);
+  await press('Enter');
+  assert.equal(sent().at(-1), 'send:word');
 });

@@ -10,5 +10,6 @@
   "auto_restart_old_sessions": false,
   "peers": [],
   "default_peer": "",
-  "web_remote": {}
+  "web_remote": {},
+  "web_control": false
 }

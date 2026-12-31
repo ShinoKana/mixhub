@@ -1,13 +1,15 @@
 'use strict';
-// The session list and the conversation reader. Loaded after settings.js and markdown.js. The page only looks:
-// its two writes are a session's pin and its name.
+// The session list and the conversation reader. Loaded last. Its own writes are a
+// session's pin and name; messages and keys are in control.js.
 const labels = {claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', agy: 'Gemini', deepseek: 'DeepSeek'};
 const PROVIDER_TOOLTIPS = {claude: 'Claude Code', codex: 'OpenAI Codex CLI', agy: 'Gemini (Antigravity)', opencode: 'OpenCode'};
 const BRAND_COLORS = {claude: '#D78787', codex: '#DDD6FE', agy: '#9B72CB', opencode: '#B7B1B1', deepseek: '#00afff'};
 const state = {sessions: [], activeSession: null, sidebarCollapsed: false, filter: {tool: 'all', query: '', showTemp: false}, lastError: null};
 let messages = [], rendered = [], userTurns = [], activeTurnIdx = -1, matches = [], matchIndex = -1;
-let selectedKey = '', limit = 60, readSequence = 0, listSequence = 0, loading = false, toastTimer, searchTimer, listDrawn = '';
+let selectedKey = '', limit = 60, readSequence = 0, listSequence = 0, loading = false, listVersion = '', talkVersion = '', toastTimer, searchTimer, listDrawn = '';
 
+const TOUCH_TAIL = 48 * 1024;  // of a conversation, to start with; "Load earlier" gets more
+const talks = new Map();  // conversations opened before: drawn at once, then brought up to date
 const key = s => s.tool + ':' + s.id;
 const endpoint = s => '/api/sessions/' + s.tool + '/' + encodeURIComponent(s.id);
 
@@ -61,7 +63,7 @@ function failed(error) {state.lastError = String(error.message || error); notify
 async function api(path, body) {
   const response = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   const data = await response.json();
-  if (!response.ok || data?.ok === false) throw new Error(data?.message || data?.error || t('web.request_failed', {status: response.status}));
+  if (!response.ok || data?.ok === false) throw Object.assign(new Error(data?.code ? t('web.refused.' + data.code) : data?.message || data?.error || t('web.request_failed', {status: response.status})), {code: data?.code});
   return data;
 }
 async function copy(text) {
@@ -122,7 +124,9 @@ function card(s) {
   actions.append(
     button('✎', () => startRename(s, title), 'icon', t('web.edit_title')),
     button(s.pinned ? '★' : '☆', async () => {await api(endpoint(s) + '/pin', {pinned: !s.pinned}); await refresh();}, 'icon', t(s.pinned ? 'web.unpin' : 'web.pin')));
-  const project = make('div', 'card-cwd', projectLabel(s.cwd)); project.title = s.cwd || '';
+  // On a phone the second line is your latest message, as in a chat list
+  const said = touch.matches && !state.filter.query.trim() && s.lastPrompt;
+  const project = make('div', 'card-cwd' + (said ? ' said' : ''), said ? relayNote(said).text : projectLabel(s.cwd)); project.title = s.cwd || '';
   el.append(badgeElement(s), title, side, project, actions);
   const prompt = state.filter.query.trim() && (s.lastPrompt || s.firstPrompt);
   if (prompt) el.append(make('div', 'card-preview', prompt));
@@ -217,10 +221,14 @@ function renderMachines(list) {
   }));
 }
 
+// The server sends a number for a row this page already has: its place in the list `have` names (web/delta.py)
+const unpack = (rows, had) => rows.map(row => (typeof row === 'number' ? had[row] : row));
 async function refresh() {
   const seq = ++listSequence;
-  const data = await api('/api/sessions' + (state.filter.showTemp ? '?show_temp=1' : '')); if (seq !== listSequence) return;
-  state.sessions = data.sessions; state.lastError = null;
+  const had = state.sessions;
+  const data = await api('/api/sessions?have=' + listVersion + (state.filter.showTemp ? '&show_temp=1' : '')); if (seq !== listSequence) return;
+  data.sessions = unpack(data.sessions, had); listVersion = data.version || '';
+  state.sessions = data.sessions; state.lastError = null; canWrite = Boolean(data.canWrite);
   showHost(data.host);
   $('live-stats').textContent = t('web.live_count', {n: data.counts.live});  // sessions, not processes
   const mb = data.counts.liveMemoryMB || 0;
@@ -229,7 +237,7 @@ async function refresh() {
   $('source-warning').hidden = !data.warnings.length; $('source-warning').textContent = data.warnings.join('  ');
   // Rebuilding a hundred rows every 5 s makes a phone stutter: only when something in them, or an age, changed
   const drawn = JSON.stringify([data.sessions, Math.floor(Date.now() / 60000)]);
-  if (drawn !== listDrawn) {listDrawn = drawn; renderList();}
+  if (drawn !== listDrawn) {listDrawn = drawn; renderList(); keepList();}
   const shown = state.activeSession, current = shown && data.sessions.find(s => key(s) === selectedKey);
   if (!current) return;
   const scroller = $('transcript'), atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
@@ -239,6 +247,21 @@ async function refresh() {
   if (changed && atEnd && !$('transcript-query').value) select(state.activeSession, {follow: true}).catch(failed);
 }
 
+// A phone draws the last list at once while the first answer is on its way
+function keepList() {
+  if (!touch.matches) return;
+  try {localStorage.setItem('hub.list', JSON.stringify({sessions: state.sessions, canWrite}));} catch (_) {}  // full: no head start
+}
+function drawKept() {
+  let kept = null;
+  try {kept = touch.matches && JSON.parse(localStorage.getItem('hub.list'));} catch (_) {}
+  if (kept) {state.sessions = kept.sessions; canWrite = kept.canWrite; start();}
+}
+// On a bad line one poll in the background fails now and then: the next one makes up for it
+function pollFailed(error) {
+  if (error instanceof TypeError) $('live-stats').textContent = t('web.reconnecting'); else failed(error);
+}
+
 // --- conversation ---
 
 function renderHeader() {
@@ -246,8 +269,17 @@ function renderHeader() {
   $('reader-badge').replaceChildren(badgeElement(s));
   $('reader-title').textContent = $('reader-title').title = s.title;
   $('reader-meta').textContent = [shortPath(s.cwd), loading ? t('web.loading') : s.more ? '' : t('web.msgs', {n: s.messageCount}), [s.model, s.reasoningEffort].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-  $('reply-link').hidden = !s.replyUrl; $('reply-link').href = s.replyUrl || '';
+  $('reply-link').hidden = canWrite || !s.replyUrl; $('reply-link').href = s.replyUrl || '';
   $('copy-resume').hidden = !s.resumeCommand;
+  showControl(s);
+}
+// A chat relay may put notes in brackets before a message ("[Chat · how to answer] [In reply to …] text"). On a phone
+// they shrink to one line under it: where it came from and what it answers.
+function relayNote(raw) {
+  const notes = [];
+  let text = raw.trimStart();
+  for (let m; (m = /^\[((?:[^[\]]|\[[^[\]]*\]){8,})\]\s*/.exec(text)) && m[0].length < text.length; text = text.slice(m[0].length)) notes.push(m[1]);
+  return notes.length ? {text, from: notes[0].split(/[，,；;]/)[0], quote: notes.slice(1).join(' ')} : {text: raw};
 }
 function renderEntry(entry, index) {
   let el;
@@ -268,7 +300,13 @@ function renderEntry(entry, index) {
     el = make('article', 'message ' + entry.role);
     const user = entry.role === 'user', tool = state.activeSession.tool;
     const time = entry.timestamp && !Number.isNaN(Date.parse(entry.timestamp)) ? new Date(entry.timestamp).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
-    el.innerHTML = '<div class="message-label"><span class="avatar">' + (user ? 'U' : brandSVG(tool)) + '</span><strong>' + escapeHTML(user ? t('web.role.user') : labels[tool]) + '</strong><span>' + escapeHTML(time) + '</span></div><div class="message-body">' + markdown(entry.text) + '</div>';
+    const note = user && touch.matches ? relayNote(entry.text) : null, text = note ? note.text : entry.text;
+    el.innerHTML = '<div class="message-label"><span class="avatar">' + (user ? 'U' : brandSVG(tool)) + '</span><strong>' + escapeHTML(user ? t('web.role.user') : labels[tool]) + '</strong><span>' + escapeHTML(time) + '</span></div><div class="message-body">' + markdown(text) + '</div>';
+    if (note?.from) el.append(make('div', 'message-note', [note.from, note.quote].filter(Boolean).join(' · ')));
+    if (user && touch.matches && (text.length > 400 || text.split('\n').length > 10)) {
+      el.classList.add('folded');
+      el.append(button(t('web.show_all'), event => {el.classList.remove('folded'); event.currentTarget?.remove();}, 'unfold'));
+    }
   }
   el.dataset.index = index; return el;
 }
@@ -321,43 +359,67 @@ function jumpToTurn(n) {
 // read (as the server says), when more than the usual piece was asked for with "Load earlier".
 async function select(session, {follow = false, tail = 0} = {}) {
   const seq = ++readSequence, before = follow ? state.activeSession : {}, scroller = $('transcript');
+  if (!follow) talkVersion = '';
+  let had = messages, have = talkVersion;
   const fromEnd = tail ? scroller.scrollHeight - scroller.scrollTop : 0;
   selectedKey = key(session); loading = true;
   state.activeSession = {...session, messageCount: before.messageCount || 0, resumeCommand: before.resumeCommand, more: before.more};
   if (!follow) {
-    messages = []; rendered = []; $('transcript-query').value = ''; searchTranscript(); buildTurnRail();
+    messages = []; rendered = []; state.tail = 0; $('reader').classList.remove('finding'); $('transcript-query').value = ''; searchTranscript(); buildTurnRail();
     $('messages').replaceChildren(make('div', 'transcript-empty', t('web.transcript.loading')));
   }
   $('app').dataset.view = 'reader'; $('welcome').hidden = true; $('reader').hidden = false;
   renderHeader(); renderList();
-  localStorage.setItem('hub.selected', selectedKey);
+  localStorage.setItem('hub.selected', selectedKey); localStorage.setItem('hub.open', selectedKey);
+  const kept = !follow && talks.get(selectedKey);
+  if (kept) {
+    ({messages, version: talkVersion, tail: state.tail} = kept);
+    had = messages; have = talkVersion;
+    await drawTalk(seq, kept, 0); if (seq !== readSequence) return;
+  }
+  const scrolled = kept && scroller.scrollTop;
   try {
-    const data = await api(endpoint(session) + (tail ? '?tail=' + tail : '')); if (seq !== readSequence) return;
-    messages = data.messages; rendered = []; loading = false; state.activeSession = {...data.session, messageCount: data.messageCount, more: data.more};
-    const container = $('messages'); container.replaceChildren();
-    if (data.more) container.append(button(t('web.transcript.earlier'), () => select(state.activeSession, {follow: true, tail: data.tail * 4}).catch(failed), 'load-more'));
-    let group = null, speaker = '';  // the agent's name shows once per reply, however many tool runs split it
-    for (let start = 0; start < messages.length; start += 80) {
-      if (seq !== readSequence) return;
-      const fragment = document.createDocumentFragment();
-      for (let i = start; i < Math.min(start + 80, messages.length); i++) {
-        const m = messages[i];
-        if (m.role === 'thinking' && !m.text.trim()) {rendered.push(null); continue;}
-        const el = renderEntry(m, i); rendered.push(el);
-        if (el.tagName !== 'DETAILS') {
-          if (m.role === 'assistant' && speaker === 'assistant') el.classList.add('continued');
-          speaker = m.role; group = null; fragment.append(el); continue;
-        }
-        if (!group) {group = toolGroup(); fragment.append(group.el);}
-        group.add(m, el);
-      }
-      container.append(fragment); if (messages.length > 80) await new Promise(resolve => setTimeout(resolve, 0));
-    }
+    const data = await api(endpoint(session) + '?have=' + have + '&tail=' + (tail || state.tail || (touch.matches ? TOUCH_TAIL : '')) + (touch.matches ? '&brief=1' : ''));
     if (seq !== readSequence) return;
-    if (!messages.length) container.append(make('div', 'transcript-empty', t('web.transcript.none')));
-    else if (!data.more) container.append(make('div', 'history-end', t('web.transcript.count', {n: messages.length})));
-    renderHeader(); scroller.scrollTop = scroller.scrollHeight - fromEnd; buildTurnRail(); state.lastError = null;  // the latest turn, as in the terminal
-  } catch (error) {if (seq !== readSequence) return; loading = false; $('messages').textContent = t('web.read_failed', {error: error.message}); renderHeader(); throw error;}
+    messages = unpack(data.messages, had); talkVersion = data.version || ''; state.tail = data.tail; loading = false;
+    state.activeSession = {...data.session, messageCount: data.messageCount, more: data.more};
+    talks.delete(selectedKey); talks.set(selectedKey, {messages, version: talkVersion, tail: data.tail, more: data.more});
+    if (talks.size > 12) talks.delete(talks.keys().next().value);
+    const moved = kept && scroller.scrollTop < scrolled - 40;  // you scrolled up in the kept copy meanwhile: stay there
+    await drawTalk(seq, data, moved ? scroller.scrollHeight - scroller.scrollTop : fromEnd); if (seq !== readSequence) return;
+    state.lastError = null;
+  } catch (error) {
+    if (seq !== readSequence) return;
+    loading = false; renderHeader();
+    if (!messages.length) $('messages').textContent = t('web.read_failed', {error: error.message});
+    throw error;
+  }
+}
+// Draw `messages`, `fromEnd` pixels above their end.
+async function drawTalk(seq, {more, tail}, fromEnd) {
+  const container = $('messages'), scroller = $('transcript'); container.replaceChildren(); rendered = [];
+  if (more) container.append(button(t('web.transcript.earlier'), () => select(state.activeSession, {follow: true, tail: tail * 4}).catch(failed), 'load-more'));
+  let group = null, speaker = '';  // the agent's name shows once per reply, however many tool runs split it
+  for (let start = 0; start < messages.length; start += 80) {
+    if (seq !== readSequence) return;
+    const fragment = document.createDocumentFragment();
+    for (let i = start; i < Math.min(start + 80, messages.length); i++) {
+      const m = messages[i];
+      if (m.role === 'thinking' && !m.text.trim()) {rendered.push(null); continue;}
+      const el = renderEntry(m, i); rendered.push(el);
+      if (el.tagName !== 'DETAILS') {
+        if (m.role === 'assistant' && speaker === 'assistant') el.classList.add('continued');
+        speaker = m.role; group = null; fragment.append(el); continue;
+      }
+      if (!group) {group = toolGroup(); fragment.append(group.el);}
+      group.add(m, el);
+    }
+    container.append(fragment); if (messages.length > 80) await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  if (seq !== readSequence) return;
+  if (!messages.length) container.append(make('div', 'transcript-empty', t('web.transcript.none')));
+  else if (!more) container.append(make('div', 'history-end', t('web.transcript.count', {n: messages.length})));
+  renderHeader(); scroller.scrollTop = scroller.scrollHeight - fromEnd; buildTurnRail();  // the latest turn, as in the terminal
 }
 function highlightElement(root, query) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [], needle = query.toLocaleLowerCase();
@@ -398,7 +460,7 @@ function openSession(s) {
   select(s).catch(failed);
 }
 function showList() {
-  readSequence++; selectedKey = ''; state.activeSession = null;
+  readSequence++; selectedKey = ''; state.activeSession = null; localStorage.removeItem('hub.open'); showControl(null);
   $('app').dataset.view = 'list'; $('welcome').hidden = false; $('reader').hidden = true;
   renderList();
 }
@@ -431,6 +493,11 @@ $('sticky-prompt-bar').addEventListener('click', () => jumpToTurn(activeTurnIdx)
 $('transcript').addEventListener('scroll', updateTurn, {passive: true});
 $('transcript-query').addEventListener('input', () => {clearTimeout(searchTimer); searchTimer = setTimeout(searchTranscript, 180);});
 $('transcript-query').addEventListener('keydown', event => {if (event.key === 'Enter') {event.preventDefault(); jumpMatch(event.shiftKey ? -1 : 1);}});
+const showFind = on => {
+  $('reader').classList.toggle('finding', on); $('find').setAttribute('aria-pressed', String(on));
+  if (on) $('transcript-query').focus(); else if ($('transcript-query').value) {$('transcript-query').value = ''; searchTranscript();}
+};
+$('find').addEventListener('click', () => showFind(!$('reader').classList.contains('finding')));
 $('prev-match').addEventListener('click', () => jumpMatch(-1));
 $('next-match').addEventListener('click', () => jumpMatch(1));
 document.addEventListener('keydown', event => {
@@ -452,13 +519,26 @@ toggleSidebar(localStorage.getItem('hub.sidebarCollapsed') === 'true');
 
 // The list (and the open transcript) poll every 5 s while the tab is visible, and once more when it comes back
 const listIdle = () => !document.hidden && !renaming();
-setInterval(() => {if (listIdle()) refresh().catch(failed);}, 5000);
-document.addEventListener('visibilitychange', () => {if (listIdle()) refresh().catch(failed);});
+let polling = false;
+async function poll() {
+  if (polling || !listIdle()) return;
+  polling = true;  // a slow line gets one request at a time
+  try {await refresh();} catch (error) {pollFailed(error);} finally {polling = false;}
+}
+setInterval(poll, 5000);
+document.addEventListener('visibilitychange', poll);
+startControl();
 refreshQuota();
 setInterval(() => {if (!document.hidden) refreshQuota();}, 60000);
-refresh().then(() => {
-  // Beside a wide list, start where you left off; a phone starts at the list
-  const last = !location.hash && !phone.matches && state.sessions.find(s => key(s) === localStorage.getItem('hub.selected'));
+function start() {
+  // Beside a wide list, start where you left off. A phone starts at the list, except as a home-screen app that iOS
+  // closed in the background while a conversation was open.
+  const app = window.matchMedia('(display-mode: standalone)').matches;
+  const was = !phone.matches ? 'hub.selected' : app ? 'hub.open' : '';
+  const last = !location.hash && was && state.sessions.find(s => key(s) === localStorage.getItem(was));
   if (last) history.replaceState(null, '', '#session=' + encodeURIComponent(last.id));
   route();
-}).catch(failed);
+}
+drawKept();
+refresh().then(start).catch(failed);
+if (touch.matches) navigator.serviceWorker?.register('/sw.js').catch(() => {});

@@ -1,22 +1,27 @@
-"""Loopback HTTP API over `Hub` for a page that only looks: static files, reads, and two writes (pin, rename)."""
+"""Loopback HTTP API over `Hub`: static files, reads, pin and rename; with `web_control` also messages and keys (`control.py`)."""
 from __future__ import annotations
 
+import hashlib
 import http.server
 import json
 import os
 import re
 import subprocess
 import urllib.parse
+import zlib
 
 from mixhub.core import paths
 from mixhub.hub.constants import TOOLS
 from mixhub.hub.shell import run
 from mixhub.hub.util import clean_hostname
+from mixhub.web.control import Refused
+from mixhub.web.delta import Deltas
 from mixhub.web.rows import web_conversation, web_rows
 
 
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"),
-          **{f"/{name}": (name, "text/javascript; charset=utf-8") for name in ("settings.js", "markdown.js", "app.js")}}
+          **{f"/{name}": (name, "text/javascript; charset=utf-8") for name in ("settings.js", "markdown.js", "control.js", "sw.js", "app.js")},
+          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icon.png": ("icon.png", "image/png")}
 
 
 def machines_summary(hub) -> list:
@@ -43,6 +48,9 @@ def machines_summary(hub) -> list:
     return out
 
 
+DELTAS = Deltas()
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "AgentSessionHub/1"
 
@@ -56,6 +64,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not isinstance(remote, dict) or not (remote.get("host") and remote.get("user")):
             return False
         return host == remote["host"] and self.headers.get("Tailscale-User-Login") == remote["user"]
+
+    def control(self):
+        return getattr(self.server, "control", None)
 
     def allowed(self, write=False):
         host = self.headers.get("Host", "")
@@ -76,28 +87,51 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return page and not write and self.headers.get("Sec-Fetch-Mode") == "navigate"
         return not write or self.headers.get("Content-Type", "").split(";")[0] == "application/json"
 
-    def response_headers(self, status=200, content_type="application/json; charset=utf-8", length=None):
+    def response_headers(self, status=200, content_type="application/json; charset=utf-8", length=None, gzip=False, etag=""):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Cache-Control", "no-store")
+        # The page's own files may be kept a minute, then are asked for by their tag; session data is never kept
+        self.send_header("Cache-Control", "private, max-age=60" if etag else "no-store")
+        if etag:
+            self.send_header("ETag", etag)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        if gzip:
+            self.send_header("Content-Encoding", "gzip")
         if length is not None:
             self.send_header("Content-Length", str(length))
         self.end_headers()
 
+    def packer(self):
+        """A gzip compressor when the browser takes one: most of the wait on a phone is the line."""
+        return zlib.compressobj(6, wbits=31) if "gzip" in self.headers.get("Accept-Encoding", "") else None
+
+    def send_file(self, data, content_type):
+        etag = '"%s"' % hashlib.blake2b(data, digest_size=9).hexdigest()
+        if etag in self.headers.get("If-None-Match", ""):  # a proxy may have made it weak: W/"…"
+            return self.response_headers(304, content_type, etag=etag)
+        packer = None if content_type.startswith("image/") else self.packer()
+        if packer:
+            data = packer.compress(data) + packer.flush()
+        self.response_headers(content_type=content_type, length=len(data), gzip=packer is not None, etag=etag)
+        self.wfile.write(data)
+
     def send_json(self, value, status=200):
-        self.response_headers(status)
+        packer = self.packer()
+        self.response_headers(status, gzip=packer is not None)
+        write = (lambda data: self.wfile.write(packer.compress(data))) if packer else self.wfile.write
         # Avoid a second multi-megabyte string/bytes copy for the session index.
         parts, size = [], 0
         for part in json.JSONEncoder(ensure_ascii=False).iterencode(value):
             parts.append(part)
             size += len(part)
             if size > 16384:
-                self.wfile.write("".join(parts).encode())
+                write("".join(parts).encode())
                 parts, size = [], 0
         if parts:
-            self.wfile.write("".join(parts).encode())
+            write("".join(parts).encode())
+        if packer:
+            self.wfile.write(packer.flush())
 
     def do_GET(self):
         try:
@@ -115,37 +149,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 from mixhub.tui.quota import get_cli_quota_metrics
                 return self.send_json({"items": get_cli_quota_metrics()})
             if url.path == "/api/sessions":
-                data = self.server.hub.listing(urllib.parse.parse_qs(url.query))
-                data["sessions"] = web_rows(self.server.hub, data["sessions"])
+                query = urllib.parse.parse_qs(url.query)
+                data = self.server.hub.listing(query)
+                data["version"], data["sessions"] = DELTAS.pack(web_rows(self.server.hub, data["sessions"]), query.get("have", [""])[0])
+                data["canWrite"] = self.control() is not None
                 data["machines"] = machines_summary(self.server.hub)
                 return self.send_json(data)
             match = re.fullmatch(r"/api/sessions/(" + "|".join(TOOLS) + r")/([^/]+)", url.path)
             if match:
                 session = self.server.hub.get(match[1], urllib.parse.unquote(match[2]))
-                return self.send_json(web_conversation(self.server.hub, session, urllib.parse.parse_qs(url.query).get("tail", [""])[0]))
+                query = urllib.parse.parse_qs(url.query)
+                data = web_conversation(self.server.hub, session, query.get("tail", [""])[0], "brief" in query)
+                data["version"], data["messages"] = DELTAS.pack(data["messages"], query.get("have", [""])[0])
+                return self.send_json(data)
+            match = re.fullmatch(r"/api/sessions/(" + "|".join(TOOLS) + r")/([^/]+)/screen", url.path)
+            if match and self.control():
+                return self.send_json(self.control().screen(self.server.hub.get(match[1], urllib.parse.unquote(match[2]))))
             if url.path == "/i18n.js":
                 from mixhub.i18n import web_script
 
-                data = web_script().encode()
-                self.response_headers(content_type="text/javascript; charset=utf-8", length=len(data))
-                self.wfile.write(data)
-                return
+                return self.send_file(web_script().encode(), "text/javascript; charset=utf-8")
             if url.path == "/favicon.ico":
                 self.response_headers(204, length=0)
                 return
             if url.path in STATIC:
                 name, mime = STATIC[url.path]
                 with open(os.path.join(paths.WEB_STATIC_DIR, name), "rb") as f:
-                    data = f.read()
-                self.response_headers(content_type=mime, length=len(data))
-                self.wfile.write(data)
-                return
+                    return self.send_file(f.read(), mime)
             self.send_json({"error": "Not found"}, 404)
         except (BrokenPipeError, ConnectionResetError):
             pass
+        except Refused as exc:
+            self.send_json({"ok": False, "code": exc.code, "error": str(exc)}, 409)
         except KeyError as exc:
             self.send_json({"error": str(exc)}, 404)
-        except (OSError, ValueError, RuntimeError) as exc:
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
             self.send_json({"error": str(exc)}, 500)
 
     def do_POST(self):
@@ -159,12 +197,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError("Expected JSON object")
             path = urllib.parse.urlsplit(self.path).path
-            match = re.fullmatch(r"/api/sessions/(" + "|".join(TOOLS) + r")/([^/]+)/(rename|pin)", path)
-            if not match:
+            match = re.fullmatch(r"/api/sessions/(" + "|".join(TOOLS) + r")/([^/]+)/(rename|pin|send|key)", path)
+            if not match or (match[3] in ("send", "key") and not self.control()):
                 raise KeyError("Not found")
+            if match[3] in ("send", "key"):
+                session = self.server.hub.get(match[1], urllib.parse.unquote(match[2]))
+                if match[3] == "send":
+                    return self.send_json(self.control().send(session, body.get("text"), body.get("id", "")))
+                return self.send_json(self.control().press(session, body.get("key"), body.get("menu", "")))
             self.send_json(self.server.hub.action(match[1], urllib.parse.unquote(match[2]), match[3], body))
         except (BrokenPipeError, ConnectionResetError):
             pass
+        except Refused as exc:
+            self.send_json({"ok": False, "code": exc.code, "error": str(exc)}, 409)
         except KeyError as exc:
             self.send_json({"error": str(exc)}, 404)
         except (ValueError, TypeError) as exc:

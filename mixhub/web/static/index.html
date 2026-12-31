@@ -2,14 +2,20 @@
 <html lang="en" data-theme="dark" data-surface="subtle">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MixHub">
   <meta name="color-scheme" content="dark light">
   <title>MixHub</title>
   <link rel="icon" href="data:,">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/i18n.js" defer></script>
   <script src="/settings.js" defer></script>
   <script src="/markdown.js" defer></script>
+  <script src="/control.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -114,6 +120,7 @@
           <button id="back" class="icon" type="button" data-i18n-title="web.back_to_list">‹</button>
           <span id="reader-badge"></span>
           <h1 id="reader-title"></h1>
+          <button id="find" class="icon" type="button" aria-pressed="false" data-i18n-title="web.search.transcript">⌕</button>
           <a id="reply-link" target="_blank" rel="noopener noreferrer" data-i18n="web.reply" hidden>Reply in Claude</a>
         </div>
         <div id="reader-meta"></div>
@@ -131,6 +138,15 @@
       </header>
       <button id="sticky-prompt-bar" type="button" hidden data-i18n-title="web.sticky"><span id="sticky-turn-badge"></span><span id="sticky-turn-text"></span></button>
       <div class="transcript-stage"><div id="transcript" tabindex="0" aria-label="Full transcript" data-i18n-aria="web.transcript"><div id="messages"></div></div><nav id="turn-rail" aria-label="Turn navigation" data-i18n-aria="web.turn_rail"></nav></div>
+      <div id="screen" tabindex="0" aria-label="Terminal" data-i18n-aria="web.screen" hidden></div>
+      <div id="choices" hidden></div>
+      <div id="screen-keys" hidden></div>
+      <div id="composer" hidden>
+        <button id="screen-toggle" type="button" aria-pressed="false" data-i18n-title="web.screen">&gt;_</button>
+        <textarea id="message-box" rows="1" placeholder="Message…" data-i18n-ph="web.write.placeholder" aria-label="Message" data-i18n-aria="web.write.placeholder"></textarea>
+        <button id="message-send" type="button" disabled data-i18n-title="web.write.send">↑</button>
+        <span id="message-status" role="status"></span>
+      </div>
     </section>
     <div id="toast" role="status" hidden></div>
   </main>

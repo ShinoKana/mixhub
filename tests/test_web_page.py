@@ -238,7 +238,7 @@ def test_no_web_text_is_left_over():
     used = "".join(p.read_text(encoding="utf-8") for p in STATIC.iterdir() if p.suffix in (".js", ".html"))
     keys = set(re.findall(r"web\.[\w.]+", used))
     families = tuple(k for k in keys if k.endswith("."))  # t('web.state.' + state)
-    assert len(families) == 2
+    assert len(families) == 3
     for lang in i18n.LANGUAGES:
         assert [k for k in i18n.table(lang) if k.startswith("web.") and k not in keys and not k.startswith(families)] == [], lang
 
@@ -308,3 +308,60 @@ def test_a_long_conversation_comes_a_piece_at_a_time(hub, call):
     for bad in ("?tail=x", "?tail=-1", "?tail=0"):
         assert read(bad)[1] == texts
 
+
+
+# --- a slow line ------------------------------------------------------------------------------------------------------
+
+def test_rows_the_page_has_are_sent_as_their_place(call, hub):
+    write_session(Path(hub.home), OTHER, prompt="second")
+    path = f"/api/sessions/claude/{SID}"
+    first, talk = call("/api/sessions")[1], call(path)[1]
+    again = call("/api/sessions?have=" + first["version"])[1]
+    assert (again["sessions"], again["version"]) == ([0, 1], first["version"])
+    assert call(f"{path}?have={talk['version']}")[1]["messages"] == list(range(len(talk["messages"])))
+    call(path + "/rename", {"title": "New name"})
+    rows = call("/api/sessions?have=" + first["version"])[1]["sessions"]
+    assert sorted(type(r).__name__ for r in rows) == ["dict", "int"]
+    assert all(isinstance(r, dict) for r in call("/api/sessions?have=unknown")[1]["sessions"])
+
+
+def test_answers_are_compressed_when_the_browser_takes_it(call, hub):
+    import gzip
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    httpd.hub = hub
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        for path, word in (("/api/sessions", b"fix the parser"), ("/app.js", b"function route"), ("/i18n.js", b"MIXHUB_I18N")):
+            req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_port}{path}", headers={"Accept-Encoding": "gzip"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                assert r.headers["Content-Encoding"] == "gzip" and word in gzip.decompress(r.read())
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_phone_gets_the_start_of_tool_output(hub):
+    from mixhub.web.rows import web_conversation
+    hub.transcript_window = lambda *a, **k: ([{"role": "tool", "text": "x" * 9000}, {"role": "assistant", "text": "y" * 9000}], False)
+    session = hub.get("claude", SID)
+    assert [len(m["text"]) for m in web_conversation(hub, session)["messages"]] == [4000, 9000]
+    assert [len(m["text"]) for m in web_conversation(hub, session, brief=True)["messages"]] == [300, 9000]
+
+
+def test_the_pages_own_files_are_not_sent_twice(hub):
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    httpd.hub = hub
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_port}"
+    try:
+        with urllib.request.urlopen(base + "/app.js", timeout=10) as r:
+            tag = r.headers["ETag"]
+        for sent in (tag, "W/" + tag):  # a proxy may weaken it
+            with pytest.raises(urllib.error.HTTPError) as unchanged:
+                urllib.request.urlopen(urllib.request.Request(base + "/app.js", headers={"If-None-Match": sent}), timeout=10)
+            assert unchanged.value.code == 304 and unchanged.value.read() == b""
+        with urllib.request.urlopen(base + "/api/sessions", timeout=10) as r:
+            assert r.headers["Cache-Control"] == "no-store" and not r.headers["ETag"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

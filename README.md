@@ -202,8 +202,10 @@ Text you select in a session goes to this machine's clipboard. When you are look
   <img alt="The MixHub web page: a session list with quota on the left and a Claude Code transcript on the right" src=".github/assets/web-light.png">
 </picture>
 
-- `mixhub web` serves a loopback-only page for looking at sessions, on a computer or a phone. It lists `Pinned`, `Active` and `Recent` by the same rules as the sidebar and marks which sessions are working, waiting for you or unread. The search above the list covers titles, prompts (the first and the latest), folders and session ids, not whole conversations. A conversation opens at its latest reply, with `Load earlier messages` at the top; you can search the part that is loaded, step through your prompts and copy the session id or the resume command. Quota and one line per machine sit at the bottom (the other machine's numbers come from the terminal sidebar's last poll).
-- The page can pin and rename a session and changes nothing else. Reading a session there leaves it unread in the terminal. To write to a session, use the terminal, or, for a live Claude session connected to Remote Control, the page's `Reply in Claude` link, which opens it on claude.ai.
+- `mixhub web` serves a loopback-only page with your sessions, for a computer or a phone. It lists `Pinned`, `Active` and `Recent` by the same rules as the sidebar and marks which sessions are working, waiting for you or unread. The search above the list covers titles, prompts (the first and the latest), folders and session ids, not whole conversations. A conversation opens at its latest reply, with `Load earlier messages` at the top; you can search the part that is loaded, step through your prompts and copy the session id or the resume command. Quota and one line per machine sit at the bottom (the other machine's numbers come from the terminal sidebar's last poll).
+- By default the page can pin and rename a session and changes nothing else. Reading a session there leaves it unread in the terminal. For a live Claude session connected to Remote Control, `Reply in Claude` opens it on claude.ai.
+- With `"web_control": true` in `Preferences` (then `mixhub stop`, `mixhub start`) the page can also write. Every session gets a message box, which wakes a sleeping session first, and `>_` shows its terminal screen with keys for menus (`Esc`, arrows, `1`-`9`, ...). A message is refused while the agent waits for a choice or has unsent text in its input box.
+- On a phone (see [Security](#security) for access through Tailscale), use the browser's `Add to Home Screen`: the page then opens full screen like an app and returns to the conversation you had open.
 - `mixhub notify` sends a one-way message to Telegram, a Slack incoming webhook or any URL that takes a JSON POST. It only tells you something happened; replying and approving stay in the agents' own remote control.
 
 ### Notification channels
@@ -251,7 +253,7 @@ Translations are one JSON file per language in [`mixhub/i18n/`](mixhub/i18n). To
 
 ## Security
 
-The web page and its API listen on `127.0.0.1` only and have no login. They can read every transcript MixHub sees, and pin and rename sessions, so treat the port as private:
+The web page and its API listen on `127.0.0.1` only and have no login. They can read every transcript MixHub sees, and pin and rename sessions. With `"web_control": true` they can also type into your agents, which amounts to running commands as you. Treat the port as private:
 
 - Other programs and other users on the same machine can reach it. Don't run MixHub on a shared machine you don't trust.
 - Requests from websites in your browser are refused: the server checks the `Host` header (against DNS rebinding), `Origin` and `Sec-Fetch-Site`, only accepts JSON for anything that changes state, and sends a strict Content-Security-Policy.

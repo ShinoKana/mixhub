@@ -2,6 +2,7 @@
 // Loaded first: `$`, the interface language, and what the settings popover remembers in this browser.
 const $ = id => document.getElementById(id);
 const phone = window.matchMedia('(max-width: 768px)');
+const touch = window.matchMedia('(max-width: 768px), (any-pointer: coarse)');  // a tablet too: the wide page, read and loaded as on a phone
 
 // `/i18n.js` sets MIXHUB_I18N. The language is the settings choice, else the `language` preference, else the
 // browser language, else English. A key a language lacks falls back to English.
