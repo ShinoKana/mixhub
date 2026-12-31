@@ -123,12 +123,13 @@ def find_hubpool_window_for_session(session_id: str, allow_probe: bool = True) -
     return None
 
 
-def _hubpool_window_id(pool_sess: str, wname: str, env: dict) -> str | None:
+def _hubpool_window_id(wname: str, env: dict) -> str | None:
     """The id (`@N`) of the first window named `wname`. Selecting by name fails once two windows share it, and that
-    failure must not read as "no window", or each later activation would start one more copy of the session."""
+    failure must not read as "no window", or each later activation would start one more copy of the session. Asked of
+    `pool`, which every view shares its windows with: a view ends with its connection."""
     try:
         out = subprocess.run(
-            ["tmux", "-L", "hubpool", "list-windows", "-t", pool_sess, "-F", "#{window_id} #{window_name}"],
+            ["tmux", "-L", "hubpool", "list-windows", "-t", "pool", "-F", "#{window_id} #{window_name}"],
             capture_output=True, text=True, env=env,
         ).stdout
     except (OSError, subprocess.SubprocessError):
@@ -140,13 +141,54 @@ def _hubpool_window_id(pool_sess: str, wname: str, env: dict) -> str | None:
     return None
 
 
-def _fresh_window_for_session(session_id: str, pool_sess: str = "pool") -> str | None:
+def _window_running(s: dict, env: dict) -> tuple[str, str] | None:
+    """`(@N, name)` of the pool window whose terminal the session's own process runs on, whatever the window is called:
+    one opened by hand (`claude --resume X --fork-session`), or one still named after the session before a `/clear`.
+    The process is asked again, as a terminal is soon given to another window."""
+    ttys = {}
+    for p in s.get("processes") or []:
+        tty = str(p.get("tty") or "").removeprefix("/dev/")
+        if p.get("resident") and p.get("pid") and tty.strip("?"):
+            ttys[tty] = str(p["pid"])
+    if not ttys:
+        return None
+    try:
+        out = subprocess.run(
+            ["tmux", "-L", "hubpool", "list-panes", "-s", "-t", "pool", "-F", "#{pane_tty}\t#{window_id}\t#{window_name}"],
+            capture_output=True, text=True, env=env,
+        ).stdout
+        for line in out.splitlines() if isinstance(out, str) else ():
+            tty, _, rest = line.partition("\t")
+            wid, _, name = rest.partition("\t")
+            tty = tty.removeprefix("/dev/")
+            if tty in ttys and wid.startswith("@") and name:
+                now = subprocess.run(["ps", "-o", "tty=", "-p", ttys[tty]], capture_output=True, text=True).stdout
+                if isinstance(now, str) and now.strip().removeprefix("/dev/") == tty:
+                    return wid, name
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _restore_view(outer: str, pool_sess: str, env: dict) -> None:
+    """This workspace's own view of the pool ended with a dropped connection, and its right pane with it: build both again."""
+    if pool_sess != "pool" and subprocess.run(
+        ["tmux", "-L", "hubpool", "has-session", "-t", pool_sess],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+    ).returncode != 0:
+        _workspace.ensure_outer_dual_pane_layout(outer, pool_sess)
+        _diag.log_tui_diag("view_restored", view=pool_sess)
+
+
+def _fresh_window_for_session(session_id: str) -> str | None:
     """Ask tmux right now (never the window-name cache) for the session's `w-…-<id12>` window."""
     suffix = "-" + str(session_id or "").strip()[:12]
     env = dict(os.environ)
     env.pop("TMUX", None)
     try:
-        out = subprocess.run(["tmux", "-L", "hubpool", "list-windows", "-t", pool_sess, "-F", "#{window_name}"],
+        out = subprocess.run(["tmux", "-L", "hubpool", "list-windows", "-t", "pool", "-F", "#{window_name}"],
                              capture_output=True, text=True, env=env).stdout
     except (OSError, subprocess.SubprocessError):
         return None
@@ -193,7 +235,7 @@ def activate_session_in_hubpool(
     if moved:
         # Running on the other machine now: the only thing allowed here is selecting a window tmux has this instant
         # (not the cache); resuming it here too would fork the conversation.
-        moved_win = _fresh_window_for_session(s["id"], current_pool_session_name())
+        moved_win = _fresh_window_for_session(s["id"])
         if not moved_win:
             return _refuse_moved(app, moved)
     outer = outer_sess or current_outer_session_name()
@@ -240,20 +282,30 @@ def activate_session_in_hubpool(
             )
             _workspace.configure_tmux_mouse_and_copy("hubpool", env=env, show_status=False)
 
-    win_id = _hubpool_window_id(pool_sess, wname, env)
-    has_win = win_id is not None and (
-        not select
-        or subprocess.run(
+    if select:
+        _restore_view(outer, pool_sess, env)
+    win_id = _hubpool_window_id(wname, env)
+    if win_id is None and not moved:
+        running = _window_running(s, env)
+        if running:
+            win_id, name = running
+            if name.startswith("w-"):
+                wname = name
+            else:  # the usual name lets every other part (header, web page, `mixhub open`) find it too
+                subprocess.run(["tmux", "-L", "hubpool", "rename-window", "-t", f"pool:{win_id}", wname],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    if win_id is not None and select:
+        chosen = subprocess.run(
             # `<view>:@N`: the window is in every view's session group; a bare `@N` lets tmux pick the view
             ["tmux", "-L", "hubpool", "select-window", "-t", f"{pool_sess}:{win_id}"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=env,
-        ).returncode
-        == 0
-    )
+        )
+        if chosen.returncode != 0 and moved:
+            return _refuse_moved(app, moved)
 
-    if has_win:
+    if win_id is not None:  # it is running, on screen or not: never start it twice
         _record_hubpool_window(wname, present=True)
         init_wins = getattr(app, "_initialized_header_wins", None) if app is not None else None
         if app is not None and init_wins is None:
