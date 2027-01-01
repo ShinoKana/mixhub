@@ -11,7 +11,7 @@ from mixhub.tui import paths as _paths
 
 
 def write_active_selection(session: dict | None, *, activate_reader: bool = False, close_window: str = "",
-                           close_windows: list[str] | None = None, path: str | None = None,
+                           close_windows: list[str] | None = None, focus_outer: str = "", path: str | None = None,
                            sync_title: bool = True, pool_session: str | None = None):
     sel_path = path or _paths._effective_active_sel_path()
     # The view (pool session) this selection belongs to: the one reader window serves every view and switches that one
@@ -44,6 +44,8 @@ def write_active_selection(session: dict | None, *, activate_reader: bool = Fals
         if activate_reader:
             # The reader consumes this request only after drawing the requested frame.
             payload["activateReader"] = True
+            if focus_outer:
+                payload["focusOuter"] = focus_outer  # keys go right only once the preview has replaced the old CLI there
             if close_window:
                 payload["closeWindow"] = close_window
             if close_windows:

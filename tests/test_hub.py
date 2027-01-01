@@ -1619,9 +1619,9 @@ class HubTest(unittest.TestCase):
         with patch.object(app, "_on_sidebar_selection_changed") as activate:
             app._handle_mouse(parsed_event=(0, 2, 3, False))
             self.assertEqual(app.selected_idx, 0)
-            activate.assert_called_once_with(activate_live=False)
+            activate.assert_called_once_with(activate_live=False, focus=True)
             app._handle_mouse(parsed_event=(0, 2, 3, False))
-            activate.assert_called_with(activate_live=True)
+            activate.assert_called_with(activate_live=True, focus=False)
         app._handle_mouse(parsed_event=(0, 30, 8, False))
         self.assertFalse(app._dragging_divider)
         self.assertEqual(app._list_bounds(12), (3, 10, 7))

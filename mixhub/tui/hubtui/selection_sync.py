@@ -111,21 +111,24 @@ class SelectionSyncMixin:
         self.tail_step_idx = 0
         self.msg_scroll = 999999
 
-    def _on_sidebar_selection_changed(self, activate_live: bool = False) -> bool:
-        """Select an existing CLI or ask the reader to draw a preview before showing it."""
+    def _on_sidebar_selection_changed(self, activate_live: bool = False, focus: bool = False) -> bool:
+        """Select an existing CLI or ask the reader to draw a preview before showing it. `focus`: give the right pane
+        the keyboard too, once it shows this session, so typing at once can't reach the one shown before."""
+        focus_outer = current_outer_session_name() if focus else ""
         s = self.current_session()
         if s and s.get("_peer"):
             # Peer row, same entry flow as local rows: running in the peer's pool → a click shows its CLI;
             # otherwise the reader shows its card and Enter / double-click / the pill opens it there.
             in_peer_pool = bool(s.get("isLive") and (s.get("_peer") or {}).get("inMixHubWindow"))
             # Like local rows: raise the reader only when no CLI window is about to be shown (both would fight for focus)
-            self._write_active_selection(s, activate_reader=not (activate_live or in_peer_pool))
+            self._write_active_selection(s, activate_reader=not (activate_live or in_peer_pool),
+                                         focus_outer=focus_outer)
             if activate_live or in_peer_pool:
                 return self.open_peer_session(s)
             self._active_hubpool_win = "reader"
             return True
         if not os.environ.get("TMUX"):
-            self._write_active_selection(s, activate_reader=True)
+            self._write_active_selection(s, activate_reader=True, focus_outer=focus_outer)
             return False
 
         env = dict(os.environ)
@@ -154,13 +157,15 @@ class SelectionSyncMixin:
             or (hp_win and isinstance(known_wins, set) and hp_win in known_wins)
             or _pool.find_hubpool_window_for_session(s.get("id", "")) is not None
         ))
-        self._write_active_selection(s, activate_reader=not native,
+        self._write_active_selection(s, activate_reader=not native, focus_outer=focus_outer,
                                close_window=close_windows[0] if close_windows else "",
                                close_windows=close_windows[1:])
         if native:
             activated = _pool.activate_session_in_hubpool(s, current_outer_session_name(), force_takeover=False, app=self, focus_outer=activate_live)
             if not activated:
                 return False
+            if focus:
+                self._focus_outer_right_pane_async()
             for close_window in close_windows:
                 subprocess.Popen(
                     ["tmux", "-L", "hubpool", "kill-window", "-t", f"pool:{close_window}"],
@@ -307,9 +312,15 @@ class SelectionSyncMixin:
                     for close_window in dict.fromkeys(str(w or "") for w in close_windows):
                         if _NEW_WIN_RE.fullmatch(close_window):
                             cmd += [";", "kill-window", "-t", f"pool:{close_window}"]
+                    outer = str(activation.get("focusOuter") or "")
                     try:
-                        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
-                    except OSError:
+                        if outer:  # wait for the switch: the keyboard follows only if it happened
+                            if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+                                              timeout=2).returncode == 0:
+                                _outer.focus_outer_right_pane(outer)
+                        else:
+                            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+                    except (OSError, subprocess.SubprocessError):
                         pass
         elif changed and self.reader_only and not getattr(self, "header_only", False):
             # Keep background `pool:reader` framebuffer synced to the active selection so switching back never flashes Home.

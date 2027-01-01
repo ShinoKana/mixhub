@@ -135,6 +135,12 @@ def _proc_start_epoch(proc):
     return time.mktime(time.gmtime(wall)) if wall is not None else None
 
 
+# These CLIs switch conversation inside one process, and only their open files say which one it is now
+_SWITCHING_TOOLS = ("codex", "agy")
+LSOF_MAX_AGE_SEC = 60.0
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
 PROC_ROOT = "/proc"
 
 
@@ -259,6 +265,7 @@ class ProcessMixin:
                 self._pid_lsof_sig = pid_sigs
             cached_files = self._files_cache if isinstance(self._files_cache, dict) else {}
             need_lsof_procs = []
+            read_at = self.__dict__.setdefault("_pid_lsof_at", {})
             for p in processes:
                 pid = p["pid"]
                 psig = (p.get("start_time", ""), tuple(p.get("args") or ()))
@@ -267,6 +274,7 @@ class ProcessMixin:
                     c_entry is None
                     or pid_sigs.get(pid) != psig
                     or (not c_entry.get("cwd") and not c_entry.get("paths"))
+                    or (p.get("tool") in _SWITCHING_TOOLS and now_mono - read_at.setdefault(pid, now_mono) >= LSOF_MAX_AGE_SEC)
                 ):
                     need_lsof_procs.append(p)
             if not need_lsof_procs and proc_lsof_key == getattr(self, "_last_lsof_proc_key", None):
@@ -278,14 +286,20 @@ class ProcessMixin:
                 merged_files = {pid: entry for pid, entry in cached_files.items() if pid in live_pids}
                 for p in need_lsof_procs:
                     pid = p["pid"]
+                    same_proc = pid_sigs.get(pid) == (p.get("start_time", ""), tuple(p.get("args") or ()))
+                    read_at[pid] = now_mono
                     if pid in new_files:
-                        merged_files[pid] = new_files[pid]
+                        known = merged_files.get(pid) if same_proc else None
+                        # between two conversations no file is open: keep the last answer until there is a new one
+                        if not (known and known.get("paths") and not any(map(_UUID_RE.search, new_files[pid].get("paths") or ()))):
+                            merged_files[pid] = new_files[pid]
                     else:
                         merged_files.setdefault(pid, {"paths": []})
                     pid_sigs[pid] = (p.get("start_time", ""), tuple(p.get("args") or ()))
                 for dead_pid in list(pid_sigs):
                     if dead_pid not in live_pids:
                         pid_sigs.pop(dead_pid, None)
+                        read_at.pop(dead_pid, None)
                 files = merged_files
                 resident_ttys = set()
                 tty_windows = {}

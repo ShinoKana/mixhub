@@ -404,9 +404,7 @@ class MouseMixin:
                     self.status_msg = ""
                     self._nav_record(target_id, from_keyboard=False)
                     if self.sidebar_only:
-                        self._on_sidebar_selection_changed(activate_live=is_dbl)
-                        if not is_dbl:
-                            self._focus_outer_right_pane_async()
+                        self._on_sidebar_selection_changed(activate_live=is_dbl, focus=not is_dbl)
                     self._mark_session_seen(target_s)
                     self._dirty = True
             return

@@ -54,6 +54,33 @@ class ReaderFollowsAnyViewTest(unittest.TestCase):
         reader = self.make(reader_only=True)
         self.assertEqual(Path(reader._active_selection_path()), self.data / "active_selection.json")
 
+    def preview(self, returncode):
+        """A sidebar click on a sleeping session, then the reader's turn: every tmux step in order."""
+        sidebar, reader, steps = self.make(sidebar_only=True), self.make(reader_only=True), []
+        sidebar.sessions, sidebar.selected_idx = [{"id": "s1", "tool": "claude", "title": "s1", "cwd": "/"}], 0
+        reader.draw = lambda: steps.append("draw")
+
+        def run(cmd, **kw):
+            steps.append(" ".join(c for c in cmd if c in ("select-window", "select-pane", "kill-window")))
+            return MagicMock(returncode=returncode, stdout="", stderr="")
+
+        with patch.dict(os.environ, {"TMUX": "/x,1,0"}), patch("subprocess.run", run), patch("subprocess.Popen") as popen, \
+                patch("mixhub.tmux.outer.get_outer_hub_pane_ids", return_value=("%1", "%2")), \
+                patch("mixhub.tmux.pool.find_hubpool_window_for_session", return_value=None):
+            sidebar._on_sidebar_selection_changed(focus=True)
+            early = [c for c in popen.call_args_list if "select-pane" in c.args[0] and "-T" not in c.args[0]]
+            steps.clear()
+            reader._sync_reader_selection()
+        return early, [x for x in steps if x]
+
+    def test_a_preview_gets_the_keyboard_only_once_it_is_on_screen(self):
+        early, steps = self.preview(0)
+        self.assertEqual(early, [])
+        self.assertEqual(steps[-3:], ["draw", "select-window", "select-pane"])
+
+    def test_a_preview_that_never_showed_does_not_get_the_keyboard(self):
+        self.assertNotIn("select-pane", self.preview(1)[1])
+
     def test_sidebars_keep_their_own_file(self):
         self.put("active_selection_hub-2.json", "second-pick", ago=1)
         self.put("active_selection.json", "main-pick", ago=60)

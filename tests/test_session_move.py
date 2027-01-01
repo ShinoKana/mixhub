@@ -334,6 +334,8 @@ class FakeMachine:
         if key == "carry pack":
             stdout.write(b"BUNDLE")
             return M.Result(0)
+        if key == "carry sent":
+            return M.Result(0)
         if key == "carry apply":
             if args[2] == self.fail_apply_on:
                 return M.Result(1, "", "apply refused")
@@ -492,7 +494,7 @@ def test_carry_targets_the_repo_root_when_the_session_started_in_a_subfolder(box
     res = run_move(ma, mb)
     assert res["ok"], res
     carry_calls = [c for c in ma.calls + mb.calls if c[0] == "carry"]
-    assert sorted(c[1] for c in carry_calls) == ["apply", "have", "pack", "plan"]
+    assert sorted(c[1] for c in carry_calls) == ["apply", "have", "pack", "plan", "sent"]
     assert all(c[2] == root for c in carry_calls), carry_calls
 
 

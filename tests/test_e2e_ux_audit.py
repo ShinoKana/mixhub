@@ -2627,11 +2627,8 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
             self.assertEqual(sb.selected_idx, target_row)
             expected_sid = sb.sessions[target_row]["id"]
             self.assertEqual(tui.read_active_selection()["id"], expected_sid)
-            popen_cmds = [c.args[0] for c in mock_popen.call_args_list]
-            self.assertTrue(
-                any("select-pane" in cmd and ("hub:.{right}" in cmd or "%1" in cmd) for cmd in popen_cmds),
-                f"Expected outer right pane focus handoff on sidebar row click, got {popen_cmds}",
-            )
+            # the reader hands the keyboard over once the preview is on screen
+            self.assertEqual(tui.read_active_selection()["focusOuter"], "hub")
 
             # Layer 1: Sending KEY_UP / KEY_DOWN to `--sidebar` (when hover_pos == (-1, -1) after clicking a row)
             # NEVER changes `sb.selected_idx` or `active_selection.json`, and forwards Up/Down to `pool:reader`!
@@ -3604,17 +3601,17 @@ class RealUseE2EUXAndPerfAuditTest(unittest.TestCase):
                 mock_mono.return_value = 500.0
                 sb._last_row_click = ("", 0.0)
                 sb._handle_mouse(parsed_event=(0, 8, s_row_y, False))
-                mock_sel_chg.assert_called_once_with(activate_live=False)
+                mock_sel_chg.assert_called_once_with(activate_live=False, focus=True)
                 # Clicking again 0.55s later (> 0.40s) still previews (`activate_live=False`), never jumps
                 mock_sel_chg.reset_mock()
                 mock_mono.return_value = 500.55
                 sb._handle_mouse(parsed_event=(0, 8, s_row_y, False))
-                mock_sel_chg.assert_called_once_with(activate_live=False)
+                mock_sel_chg.assert_called_once_with(activate_live=False, focus=True)
                 # Clicking within 0.25s (< 0.40s) triggers double-click (`activate_live=True`)
                 mock_sel_chg.reset_mock()
                 mock_mono.return_value = 500.80
                 sb._handle_mouse(parsed_event=(0, 8, s_row_y, False))
-                mock_sel_chg.assert_called_once_with(activate_live=True)
+                mock_sel_chg.assert_called_once_with(activate_live=True, focus=False)
 
             # Part D: Right-Edge Prompt Turn Minimap Rail at `w - 2` (`x = 98` for `w = 100`), click + drag in `w - 3..w - 1`, and `\x1b[3J`
             rd.rendered_lines = [("user_box", f"Prompt {i}") for i in range(60)]

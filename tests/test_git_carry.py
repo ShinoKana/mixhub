@@ -273,6 +273,7 @@ def test_round_trip_back_to_original_machine(world):
     target = tmp / "dst" / "repo"
     gc.pack(source, tmp / "b1", to="remote")
     assert gc.apply(tmp / "b1", target)["ok"]
+    assert gc.mark_sent(source)
     # work on the other machine: edit, delete a carried untracked file, add a new untracked one
     write(target, "c.txt", "edited on remote\n")
     os.remove(target / "u.txt")
@@ -290,12 +291,28 @@ def test_round_trip_back_to_original_machine(world):
     assert g(source, "show", "stash@{0}:c.txt") == "unstaged change" or "unstaged change" in g(source, "diff", "stash@{0}^1", "stash@{0}")
 
 
+def test_changes_whose_transfer_failed_are_never_set_aside(world):
+    tmp, origin, source = world
+    target = tmp / "dst" / "repo"
+    gc.pack(source, tmp / "b0", to="remote")
+    gc.apply(tmp / "b0", target)
+    dirty_source(source)
+    gc.pack(source, tmp / "b1", to="remote")  # never arrives: this is still the only copy
+    write(target, "other.txt", "another session's work\n")
+    gc.pack(target, tmp / "b2", to="laptop")
+    before = gc.fingerprint(source)
+    with pytest.raises(gc.CarryError, match="nothing was touched"):
+        gc.apply(tmp / "b2", source)
+    assert gc.fingerprint(source) == before and g(source, "stash", "list") == ""
+
+
 def test_round_trip_refused_if_copy_changed_after_sending(world):
     tmp, origin, source = world
     dirty_source(source)
     target = tmp / "dst" / "repo"
     gc.pack(source, tmp / "b1", to="remote")
     gc.apply(tmp / "b1", target)
+    assert gc.mark_sent(source)
     write(target, "c.txt", "remote\n")
     gc.pack(target, tmp / "b2", to="macbook")
     write(source, "c.txt", "edited again on the source after sending\n")
@@ -467,6 +484,7 @@ def test_round_trip_untracked_edited_on_other_machine(world):
     target = tmp / "dst" / "repo"
     gc.pack(source, tmp / "b1", to="remote")
     assert gc.apply(tmp / "b1", target)["ok"]
+    assert gc.mark_sent(source)
     write(target, "u.txt", "edited on remote\n")
     gc.pack(target, tmp / "b2", to="macbook")
     res = gc.apply(tmp / "b2", source)
@@ -519,6 +537,7 @@ def test_stale_copy_not_stashed_when_branch_diverges(world):
     target = tmp / "dst" / "repo"
     gc.pack(source, tmp / "b1", to="remote")
     gc.apply(tmp / "b1", target)
+    assert gc.mark_sent(source)
     # on the other machine the branch is rewound and given a different commit: not a descendant of the source's main
     g(target, "stash", "-u", "-q", check=False)
     g(target, "reset", "-q", "--hard", "HEAD~1")

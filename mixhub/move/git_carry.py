@@ -280,9 +280,19 @@ def pack(path, out_dir, to: Optional[str] = None, have: Optional[list] = None) -
         json.dump(meta, f, indent=1)
     with open(os.path.join(out_dir, "SHA256SUMS"), "w") as f:
         f.write(_sums(out_dir, ["meta.json"] + names))
-    _write_sent(root, {"fingerprint": p["fingerprint"], "left_behind": p["left_behind"], "to": to,
+    # Not "sent" yet: until the other machine has it (`mark_sent`), this may be the only copy
+    _write_record(root, "sending", {"fingerprint": p["fingerprint"], "left_behind": p["left_behind"], "to": to,
                        "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
     return meta
+
+
+def mark_sent(path) -> bool:
+    """The other machine applied the last `pack`: from now on an unchanged copy here counts as stale."""
+    root = _toplevel(path)
+    rec = _read_record(root, "sending")
+    if rec:
+        _write_record(root, "sent", rec)
+    return bool(rec)
 
 
 def _carry_record(root) -> str:
@@ -290,7 +300,7 @@ def _carry_record(root) -> str:
 
 
 def _write_record(root, key, rec):
-    """The carry record keeps the last copy this repo `sent` and the last one it `received`."""
+    """The carry record keeps the copy this repo is `sending`, the last one it `sent`, the last one it `received`."""
     path = _carry_record(root)
     try:
         with open(path) as f:
@@ -299,14 +309,12 @@ def _write_record(root, key, rec):
     except (OSError, ValueError):
         data = {}
     data[key] = rec
+    if key == "sent":
+        data.pop("sending", None)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(data, f, indent=1)
     os.replace(tmp, path)
-
-
-def _write_sent(root, sent):
-    _write_record(root, "sent", sent)
 
 
 def _read_record(root, key) -> Optional[dict]:
@@ -649,7 +657,8 @@ USAGE = ("usage: mixhub carry plan PATH [--json]\n"
          "       mixhub carry have PATH [--json]                      (read-only; run on the destination)\n"
          "       mixhub carry pack PATH [--to NAME] [--have SHA,SHA,...] > bundle.tar   (refuses to write to a terminal;\n"
          "                 --have: destination's commits from `carry have`; empty = destination has no repo)\n"
-         "       mixhub carry apply PATH [--json] < bundle.tar\n")
+         "       mixhub carry apply PATH [--json] < bundle.tar\n"
+         "       mixhub carry sent PATH              (run on the source once `apply` worked)\n")
 
 
 def pack_stream(path, out, to: Optional[str] = None, have: Optional[list] = None) -> dict:
@@ -820,6 +829,12 @@ def main(argv) -> int:
         return _main_have(argv[1:])
     if argv and argv[0] == "pack":
         return _main_pack(argv[1:])
+    if argv and argv[0] == "sent" and len(argv) == 2 and not argv[1].startswith("-"):
+        try:
+            return 0 if mark_sent(os.path.abspath(os.path.expanduser(argv[1]))) else 1
+        except (CarryError, OSError) as exc:
+            sys.stderr.write("mixhub carry sent: %s\n" % exc)
+            return 1
     if argv and argv[0] == "apply":
         return _main_apply(argv[1:])
     if len(argv) < 2 or argv[0] != "plan" or any(a.startswith("-") and a != "--json" for a in argv[1:]):

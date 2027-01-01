@@ -1006,6 +1006,7 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         if res.rc != 0:
             return fail("carry", "apply%s on %s failed: %s" % (which, D, _why(res, ap)),
                         unlock_source(stopped + prior + ", repo%s not carried (the repo on %s is as carry left it)" % (which, D)))
+        call(src, ["carry", "sent", r])  # best effort: without it a later move back refuses instead of setting aside
         carried_repos.append(r)
         steps.append({"step": "carry", "ok": True, "repo": r, "changed": (ap or {}).get("changed"), "note": (ap or {}).get("note"),
                       "setAside": (ap or {}).get("recoveryStashCommit")})
