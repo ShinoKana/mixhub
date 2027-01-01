@@ -1,7 +1,9 @@
 import io
 import json
 import os
+import time
 import tarfile
+import time
 
 import pytest
 
@@ -1289,3 +1291,37 @@ def test_a_dry_run_and_a_dead_mover_report_no_progress(boxes, tmp_path):
     now = M.time.time()
     assert M.progress_of(SID, st, now=now) and not M.progress_of(SID, st, now=now + 60)  # killed: goes stale
     progress.__exit__()
+
+
+def test_a_second_try_while_the_first_is_still_sending_changes_nothing(boxes, monkeypatch):
+    # It took over the running move's id; when it failed, it unlocked the source under the first one.
+    ma, mb = machines(boxes)
+    M.mark_moved(SID, "B", state=boxes[0].state, move_id="first", moving=True)
+    monkeypatch.setattr(M, "progress_of", lambda sid: {"at": time.time(), "pid": os.getpid() + 1})
+    res = run_move(ma, mb, progress=M.Progress(boxes[0].state))
+    assert not res["ok"] and "right now" in res["error"]
+    assert "session mark-moved" not in ma.log and M.moved_to(SID, state=boxes[0].state)["move"] == "first"
+
+
+def test_a_lost_answer_to_the_hand_over_never_suggests_unlocking_both(boxes):
+    ma, mb = machines(boxes)
+    real = mb.run
+
+    def run(args, stdin=None, stdout=None):
+        res = real(args, stdin, stdout)
+        return M.Result(255, "", "connection closed") if args[:2] == ["session", "unmark"] else res
+    mb.run = run
+    res = run_move(ma, mb)
+    assert not res["ok"] and M.moved_to(SID, state=boxes[1].state) is None and M.moved_to(SID, state=boxes[0].state)
+    assert "re-run the move" in res["state"].lower() and "--incoming" in res["state"]
+
+
+def test_an_older_copy_set_aside_on_the_destination_is_named_in_the_result(boxes):
+    ma, mb = machines(boxes)
+    real = mb.run
+    mb.run = lambda args, stdin=None, stdout=None: (
+        M.Result(0, json.dumps({"ok": True, "changed": True, "recoveryStash": "stash@{0}", "recoveryStashCommit": "abc123"}))
+        if args[:2] == ["carry", "apply"] else real(args, stdin, stdout))
+    res = run_move(ma, mb)
+    assert [s.get("setAside") for s in res["steps"] if s["step"] == "carry"] == ["abc123"]
+    assert "abc123" in M.format_move(res)

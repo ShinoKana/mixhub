@@ -29,6 +29,17 @@ from mixhub.tui.screen_wake import ScreenWakeRepaint
 from mixhub.tui.quota import _QUOTA_SUMMARY_CACHE
 
 
+DB_REFRESH_SEC = 0.8
+
+
+def refresh_delay(pending: bool, now_due: bool, since_poll: float) -> float | None:
+    """Seconds until the refresh a changed file asked for: none for a session folder or an exit, the rest of the
+    interval for a database being written to (waiting 0 there spins until it is over). `None`: nothing changed."""
+    if not pending:
+        return None
+    return 0.0 if now_due else max(0.0, round(DB_REFRESH_SEC - since_poll, 3))
+
+
 class EventLoopMixin:
     """Runs the main loop and dispatches keys and events."""
 
@@ -155,9 +166,10 @@ class EventLoopMixin:
             if self._any_sidebar_popover_open():
                 # Poll outer tmux focus while a popover is open (fallback when no FocusOut arrives)
                 timeout = min(timeout, 0.25)
-            if getattr(self, "_pending_dir_refresh", False):
-                # A session dir / exit file changed while input was being handled: refresh right away
-                timeout = 0.0
+            due = refresh_delay(getattr(self, "_pending_dir_refresh", False), getattr(self, "_pending_proc_dir_refresh", False),
+                                now_before - getattr(self, "_last_sidebar_poll", 0.0))
+            if due is not None:
+                timeout = min(timeout, due)
             kq.control(evs, 0, 0)
             # No per-frame `rollout-*.jsonl` glob here: today's `.codex/sessions/Y/M/D` dirs + newest rollouts are
             # kqueue-watched above (`quota_triggered`), and anything else is picked up by the 3s quota cache TTL
@@ -201,7 +213,7 @@ class EventLoopMixin:
             poll_interval = 2.0 if (self.sidebar_only and os.environ.get("TMUX")) else (6.0 if working else 2.0)
             has_proc_dir_ev = bool(proc_dir_triggered or getattr(self, "_pending_proc_dir_refresh", False))
             has_dir_ev = bool(dir_triggered or getattr(self, "_pending_dir_refresh", False))
-            if has_proc_dir_ev or (has_dir_ev and (now - getattr(self, "_last_sidebar_poll", 0.0) >= 0.8)):
+            if has_proc_dir_ev or (has_dir_ev and (now - getattr(self, "_last_sidebar_poll", 0.0) >= DB_REFRESH_SEC)):
                 # Session dir / `/exit` file changed: rescan processes and re-bucket NOW (no 0.8s input
                 # throttle, no 60s process-poll wait), so the row moves `Active -> Recent` in one frame;
                 # pure SQLite WAL writes (`db_fds`) are coalesced to >=0.8s so streaming never floods discover().

@@ -79,6 +79,14 @@ def cli_pane(wname: str, run=subprocess.run) -> tuple[str, bool] | None:
     return None
 
 
+def panes_by_tty(processes: list, run=subprocess.run) -> list[tuple[str, str, bool]]:
+    """`(window_id, pane_id, dead)` of the pool panes these processes run on, whatever their windows are called."""
+    ttys = {str(p.get("tty") or "").removeprefix("/dev/") for p in processes} - {""}
+    out = _tmux(["list-panes", "-s", "-t", "pool", "-F", "#{window_id}\t#{pane_id}\t#{pane_dead}\t#{pane_tty}"], run) if ttys else ""
+    rows = (line.split("\t") for line in out.splitlines())
+    return [(r[0], r[1], r[2] == "1") for r in rows if len(r) == 4 and r[3].removeprefix("/dev/") in ttys]
+
+
 def unsent_text(pane_id: str, s: dict, run=subprocess.run) -> str | None:
     from mixhub.tui import drafts
     raw = _tmux(["capture-pane", "-e", "-p", "-t", pane_id], run)

@@ -3,7 +3,7 @@
 // the server allows it (`web_control`). Loaded before app.js, which calls `showControl` whenever the open session changes.
 const SCREEN_KEYS = [['esc', 'Esc'], ['up', '↑'], ['down', '↓'], ['enter', '⏎'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['left', '←'], ['right', '→'],
   ['tab', 'Tab'], ['shift-tab', '⇧Tab'], ['space', '␣'], ['backspace', '⌫'], ['clear', 'Ctrl-U']];
-let canWrite = false, controlKey = '', screenOn = false, screenMenu = '', screenDrawn = null, choicesDrawn = '', screenBusy = false, sending = '';
+let canWrite = false, controlKey = '', screenOn = false, screenMenu = '', screenDrawn = null, choicesDrawn = '', screenBusy = '', sending = '', keysSent = Promise.resolve();
 
 // --- the terminal screen: colored text as tmux captured it ---
 
@@ -56,8 +56,8 @@ function screenLines(text) {
   });
 }
 async function refreshScreen() {
-  if (!screenOn || !controlKey || screenBusy) return;
-  const at = controlKey; screenBusy = true;
+  if (!screenOn || !controlKey || screenBusy === controlKey) return;  // one at a time, but not behind another session's
+  const at = screenBusy = controlKey;
   try {
     const data = await api(endpoint(state.activeSession) + '/screen');
     if (at !== controlKey || !screenOn) return;
@@ -69,7 +69,7 @@ async function refreshScreen() {
     screenDrawn = text;
     el.replaceChildren(...(data.live ? screenLines(text) : [make('div', 'transcript-empty', t('web.screen.asleep'))]));
     if (first || atEnd) el.scrollTop = el.scrollHeight;
-  } finally {screenBusy = false;}
+  } finally {if (screenBusy === at) screenBusy = '';}
 }
 // A numbered menu as full-width buttons
 function drawChoices(choices) {
@@ -89,9 +89,13 @@ function showScreen(on) {
   $('screen-toggle').setAttribute('aria-pressed', String(on));
   if (on) refreshScreen().catch(failed);
 }
-async function pressKey(name) {
-  try {await api(endpoint(state.activeSession) + '/key', {key: name, menu: screenMenu});}
-  finally {setTimeout(() => refreshScreen().catch(failed), 250);}
+// One after another: on a slow line Enter could overtake the arrow before it. After one that failed the rest are dropped.
+function pressKey(name) {
+  const at = controlKey, url = endpoint(state.activeSession) + '/key', body = {key: name, menu: screenMenu};
+  const sent = keysSent.then(ok => (ok === false || at !== controlKey ? null : api(url, body)));
+  const settled = keysSent = sent.then(() => true, () => false);
+  settled.then(() => {if (keysSent === settled) keysSent = Promise.resolve();});
+  return sent.finally(() => setTimeout(() => refreshScreen().catch(failed), 250));
 }
 
 // --- the message box ---
@@ -114,15 +118,22 @@ function showControl(session) {
   showScreen(Boolean(at) && session.state === 'wait_input');  // it asked something: the choices are on its screen
 }
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
-let attempt = {at: '', text: '', id: ''};  // the same text sent again after a lost answer keeps its id, so it isn't typed twice
+// The same text sent again after a lost answer keeps its id, also after a reload, so it isn't typed twice
+const attemptKey = at => 'hub.attempt.' + at;
+function attemptId(at, text) {
+  let last = null;
+  try {last = JSON.parse(localStorage.getItem(attemptKey(at)));} catch (_) {}
+  if (last?.text === text) return last.id;
+  const id = newId(); localStorage.setItem(attemptKey(at), JSON.stringify({text, id}));
+  return id;
+}
 async function sendMessage() {
   const box = $('message-box'), text = box.value.trim(), session = state.activeSession, at = controlKey;
   if (!text || sending || !at) return;
-  if (attempt.at !== at || attempt.text !== text) attempt = {at, text, id: newId()};
   sending = at; $('message-status').textContent = t(session.isLive ? 'web.write.sending' : 'web.write.waking'); growBox();
   try {
-    await api(endpoint(session) + '/send', {text, id: attempt.id});
-    attempt = {at: '', text: '', id: ''};
+    await api(endpoint(session) + '/send', {text, id: attemptId(at, text)});
+    localStorage.removeItem(attemptKey(at));
     if (localStorage.getItem(draftKey(at))?.trim() === text) localStorage.removeItem(draftKey(at));
     if (at === controlKey) {
       if (box.value.trim() === text) box.value = '';
@@ -133,7 +144,7 @@ async function sendMessage() {
     }
     for (const wait of [1200, 3000]) setTimeout(() => {refresh().catch(failed); refreshScreen().catch(failed);}, wait);
   } catch (error) {
-    if (at === controlKey && ['menu', 'draft', 'no_box'].includes(error.code)) showScreen(true);
+    if (at === controlKey && ['menu', 'draft', 'no_box', 'not_entered'].includes(error.code)) showScreen(true);
     throw error;
   } finally {sending = ''; $('message-status').textContent = ''; growBox();}
 }
@@ -143,6 +154,9 @@ async function sendMessage() {
 const TYPED_KEYS = {Escape: 'esc', ArrowUp: 'up', ArrowDown: 'down'};
 const typedKey = event => (!screenOn || $('message-box').value || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ? ''
   : TYPED_KEYS[event.key] || (!screenMenu ? '' : event.key === 'Enter' ? 'enter' : /^[1-9]$/.test(event.key) ? event.key : ''));
+
+// Return makes a new line where the keyboard is on the screen: a phone, also on its side, and a tablet without a real one
+const screenKeyboard = () => phone.matches || (touch.matches && window.visualViewport && window.innerHeight - window.visualViewport.height > 150);
 
 // Called once by app.js, whose `button` this needs.
 function startControl() {
@@ -154,11 +168,11 @@ function startControl() {
     if (text.trim()) localStorage.setItem(draftKey(controlKey), text); else localStorage.removeItem(draftKey(controlKey));
     growBox();
   });
-  $('message-box').addEventListener('keydown', event => {  // on a phone Enter is a new line, as in its other apps
+  $('message-box').addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;  // 229: Safari's Enter that only picks a word
     const name = typedKey(event);
     if (name) {event.preventDefault(); pressKey(name).catch(failed); return;}
-    if (event.key !== 'Enter' || event.shiftKey || phone.matches) return;
+    if (event.key !== 'Enter' || event.shiftKey || screenKeyboard()) return;
     event.preventDefault(); sendMessage().catch(failed);
   });
   setInterval(() => {if (!document.hidden) refreshScreen().catch(() => {});}, 1500);

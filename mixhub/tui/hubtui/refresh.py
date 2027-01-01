@@ -9,7 +9,8 @@ import time
 from mixhub.core.session_rows import section_index
 from mixhub.tmux import new_sessions as _new_sessions
 from mixhub.tmux import pool as _pool
-from mixhub.tmux.commands import _header_cmd, hubpool_win_name
+from mixhub.tmux.commands import hubpool_win_name
+from mixhub.tmux.headers import set_window_header
 from mixhub.tmux.new_sessions import _NEW_HUBPOOL_SESSIONS, match_new_windows
 from mixhub.tmux.pool import follow_opencode_tab
 from mixhub.tmux.session_state import _record_promoted_new_session, _update_working_set_file
@@ -105,13 +106,7 @@ class RefreshMixin:
                             stderr=subprocess.DEVNULL,
                             env=env,
                         )
-                        hdr_cmd = _header_cmd(str(real_s["tool"]), str(real_s["id"]))
-                        subprocess.run(
-                            ["tmux", "-L", "hubpool", "respawn-pane", "-k", "-t", f"pool:{target_wname}.{{top}}", hdr_cmd],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            env=env,
-                        )
+                        set_window_header(target_wname, str(real_s["tool"]), str(real_s["id"]))
                     except Exception:
                         pass
                     _NEW_HUBPOOL_SESSIONS.pop(new_wname, None)

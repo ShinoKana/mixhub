@@ -7,6 +7,7 @@ const BRAND_COLORS = {claude: '#D78787', codex: '#DDD6FE', agy: '#9B72CB', openc
 const state = {sessions: [], activeSession: null, sidebarCollapsed: false, filter: {tool: 'all', query: '', showTemp: false}, lastError: null};
 let messages = [], rendered = [], userTurns = [], activeTurnIdx = -1, matches = [], matchIndex = -1;
 let selectedKey = '', limit = 60, readSequence = 0, listSequence = 0, loading = false, listVersion = '', talkVersion = '', toastTimer, searchTimer, listDrawn = '';
+let readAt = 0;  // the list's time for the open conversation when it was last read
 
 const TOUCH_TAIL = 48 * 1024;  // of a conversation, to start with; "Load earlier" gets more
 const talks = new Map();  // conversations opened before: drawn at once, then brought up to date
@@ -110,7 +111,7 @@ function startRename(s, titleNode) {
   input.addEventListener('click', event => event.stopPropagation());
   input.addEventListener('keydown', event => {
     event.stopPropagation();
-    if (event.key === 'Enter' && !event.isComposing) {event.preventDefault(); finish(true);}
+    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {event.preventDefault(); finish(true);}
     if (event.key === 'Escape') finish(false);
   });
   input.addEventListener('blur', () => finish(true));
@@ -241,7 +242,7 @@ async function refresh() {
   const shown = state.activeSession, current = shown && data.sessions.find(s => key(s) === selectedKey);
   if (!current) return;
   const scroller = $('transcript'), atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-  const changed = !loading && current.updatedAt !== shown.updatedAt;
+  const changed = !loading && current.updatedAt !== readAt;
   state.activeSession = {...current, messageCount: shown.messageCount, resumeCommand: shown.resumeCommand, more: shown.more}; renderHeader();
   // A new reply in the open session: follow it, unless you scrolled up to read or are searching the transcript
   if (changed && atEnd && !$('transcript-query').value) select(state.activeSession, {follow: true}).catch(failed);
@@ -382,6 +383,7 @@ async function select(session, {follow = false, tail = 0} = {}) {
     const data = await api(endpoint(session) + '?have=' + have + '&tail=' + (tail || state.tail || (touch.matches ? TOUCH_TAIL : '')) + (touch.matches ? '&brief=1' : ''));
     if (seq !== readSequence) return;
     messages = unpack(data.messages, had); talkVersion = data.version || ''; state.tail = data.tail; loading = false;
+    readAt = session.updatedAt;
     state.activeSession = {...data.session, messageCount: data.messageCount, more: data.more};
     talks.delete(selectedKey); talks.set(selectedKey, {messages, version: talkVersion, tail: data.tail, more: data.more});
     if (talks.size > 12) talks.delete(talks.keys().next().value);

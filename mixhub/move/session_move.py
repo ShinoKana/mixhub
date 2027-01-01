@@ -948,11 +948,16 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
                         % (D, r), "nothing changed")
         have[r] = [c for c in (hv.get("commits") or []) if isinstance(c, str)] if hv.get("isRepo") else []
 
-    def unlock_source(state):
+    def unlock_source(state, handed=False):
+        """`handed`: D was told to unlock its copy, though its answer may be lost."""
         r, di = call(dst, ["session", "info", full, "--json"])
         answered = r.rc in (0, 1) and isinstance(di, dict)
         idle = answered and ((di.get("ok") and not di.get("live") and di.get("movedTo"))
                              or (not di.get("ok") and str(di.get("error", "")).startswith("not found")))
+        if handed and answered and not di.get("live") and not di.get("movedTo"):
+            return ("%s; %s has it unlocked already, so it stays locked on %s. Re-run the move to finish it, or to keep it "
+                    "on %s: on %s run `mixhub session mark-moved %s --to %s --incoming` (lock it there) and only then "
+                    "`mixhub session unmark %s` on %s" % (state, D, S, S, D, full, S, full, S))
         if not idle:
             return ("%s; it stays locked on %s because %s did not confirm it isn't running it there: check %s, then "
                     "run `mixhub session unmark %s` on %s" % (state, S, D, D, full, S))
@@ -960,6 +965,10 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
         if ur.rc != 0:
             return "%s; could not unlock it on %s: run `mixhub session unmark %s` there" % (state, S, full)
         return "%s; unlocked on %s again, nothing moved" % (state, S)
+
+    other = progress_of(full) if progress else None
+    if other and other.get("pid") != os.getpid():  # it holds the lock: a second try would undo it when it fails
+        return fail("preflight", "another move of this session is running right now; wait for it", "nothing changed")
 
     # b. lock S -------------------------------------------------------------------------
     # only this move may remove the locks it sets; finishing an interrupted move keeps its id
@@ -998,7 +1007,8 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
             return fail("carry", "apply%s on %s failed: %s" % (which, D, _why(res, ap)),
                         unlock_source(stopped + prior + ", repo%s not carried (the repo on %s is as carry left it)" % (which, D)))
         carried_repos.append(r)
-        steps.append({"step": "carry", "ok": True, "repo": r, "changed": (ap or {}).get("changed"), "note": (ap or {}).get("note")})
+        steps.append({"step": "carry", "ok": True, "repo": r, "changed": (ap or {}).get("changed"), "note": (ap or {}).get("note"),
+                      "setAside": (ap or {}).get("recoveryStashCommit")})
     if not todo:
         steps.append({"step": "carry", "ok": True, "skipped": True})
     carried = "repo state is on %s" % D if todo else "nothing to carry"
@@ -1027,7 +1037,7 @@ def move(sid: str, src: dict, dst: dict, dry_run: bool = False, dst_name_for_mar
     res, um = call(dst, ["session", "unmark", full, "--move", mid])
     if res.rc != 0:
         return fail("handover", "could not unlock it on %s: %s" % (D, _why(res, um)),
-                    unlock_source("%s; copied to %s but not handed over" % (stopped, D)))
+                    unlock_source("%s; copied to %s but not handed over" % (stopped, D), handed=True))
     steps.append({"step": "handover", "ok": True})
 
     # g. open on D ---------------------------------------------------------------------------
@@ -1223,6 +1233,9 @@ def format_move(res: dict) -> str:
             lines.append("  %s on %s" % ("stays asleep" if s.get("staysAsleep") else "opens", s["opensOn"]))
         else:
             lines.append("%s %s%s" % ("ok  " if s.get("ok") else "FAIL", s["step"], ": " + s["error"] if s.get("error") else ""))
+            if s.get("setAside"):
+                lines.append("  an older copy of the changes in %s on %s was set aside; get it back there with `git stash apply %s`"
+                             % (s["repo"], res["to"], s["setAside"]))
     lines.append(("done: " if res["ok"] else "stopped: ") + (res.get("state") or ""))
     return "\n".join(lines)
 

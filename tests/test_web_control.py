@@ -110,7 +110,7 @@ def test_a_key_only_reaches_the_menu_it_was_meant_for():
 
 @pytest.fixture
 def call():
-    pane, hub = Pane(MENU), SimpleNamespace(get=lambda tool, sid: SESSION)
+    pane, hub = Pane(MENU), SimpleNamespace(get=lambda tool, sid, force=False: SESSION)
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     httpd.hub, httpd.control = hub, pane.control()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -144,3 +144,51 @@ def test_routes(call):
 def test_a_menus_answers_are_named_for_buttons():
     assert Pane(MENU).control().screen(SESSION)["choices"] == [{"key": "1", "label": "Yes"}, {"key": "2", "label": "No"}]
     assert Pane(IDLE).control().screen(SESSION)["choices"] == []
+
+
+def test_a_message_whose_enter_failed_is_not_reported_as_sent_and_a_retry_only_presses_enter():
+    p = Pane(IDLE)
+    c, real = p.control(), p.tmux
+    c.tmux = lambda *a: SimpleNamespace(returncode=1, stdout="") if a[-1] == "Enter" else real(*a)
+    assert refusal(c.send, SESSION, "go on", "id1") == "not_entered"
+    c.tmux, p.screens = real, [IDLE.replace("❯ ", "❯ go on")]
+    assert c.send(SESSION, "go on", "id1") == {"ok": True}
+    assert p.typed == pasted("go on")
+    c.send(SESSION, "go on", "id1")
+    assert len(p.typed) == 2
+
+
+def test_enter_is_held_back_when_a_menu_came_up_after_the_paste():
+    p = Pane(IDLE, MENU)
+    assert refusal(p.control().send, SESSION, "go on", "id1") == "not_entered"
+    assert p.typed == pasted("go on")[:1]
+
+
+def test_a_key_waits_until_the_message_being_typed_is_entered():
+    p = Pane(IDLE)
+    c, pressed = p.control(), []
+
+    def sleep(s):  # between the paste and its Enter
+        t = threading.Thread(target=lambda: pressed.append(c.press(SESSION, "clear", "")))
+        t.start()
+        t.join(0.2)
+    c.sleep = sleep
+    c.send(SESSION, "go on", "id1")
+    for _ in range(100):
+        if pressed:
+            break
+        threading.Event().wait(0.02)
+    assert p.typed == [*pasted("go on"), ("C-u",)]
+
+
+def test_an_option_the_page_does_not_have_is_refused_not_ignored(call):
+    call.pane.screens = [IDLE]
+    assert call("send", {"text": ".", "dry_run": True})[0] == 400
+    assert call.pane.typed == []
+
+
+def test_what_is_typed_goes_by_who_runs_on_the_terminal_now(call):
+    asked = []
+    call.httpd.hub.get = lambda tool, sid, force=False: asked.append(force) or SESSION
+    call("key", {"key": "1", "menu": ""})
+    assert asked == [True]

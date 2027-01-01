@@ -19,7 +19,7 @@ import time
 from mixhub.core.session_rows import section_index
 from mixhub.core.textwidth import disp_width
 from mixhub.move import peers as _peers
-from mixhub.tmux.commands import hubpool_win_name
+from mixhub.tmux.commands import hubpool_win_name, new_session_id
 from mixhub.tui.core.style import P_META, P_UNSEL, P_USER_BOX
 
 PEER_ID_PREFIX = "peer:"
@@ -262,7 +262,7 @@ class PeerViewMixin:
         if peer is None or tool not in _NEW_TOOLS:
             self._dirty = True
             return
-        wname = f"r-{_win_safe(name)}-new-{int(time.time()) % 100000}"
+        wname = f"r-{_win_safe(name)}-{new_session_id()}"
         # The folder the card shows (`in … ▾`), chosen or default. `~/rel` so the peer expands its own home; a folder
         # it lacks makes `mixhub new` fail in the window, visibly.
         folder = getattr(self, "_new_folder", None) or self._new_session_folder()

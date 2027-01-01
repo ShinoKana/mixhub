@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import shlex
 
 from mixhub.core.launch import AGY_FILTER_MODULE, TUI_MODULE, module_command, module_shell
@@ -69,6 +70,12 @@ def _deepseek_window_env_args(env: dict) -> list[str]:
     if os.path.isfile(os.path.expanduser("~/.config/deepseek/env")):
         return []
     return ["-e", f"DEEPSEEK_API_KEY={key}"]
+
+
+def new_session_id() -> str:
+    """The stand-in id of a session whose agent hasn't named it yet. Random: two may start in the same second.
+    Twelve characters, as window names keep no more of an id."""
+    return f"new-{secrets.randbelow(9 * 10**7) + 10**7}"
 
 
 def _build_hubpool_cli_wrapper_cmd(tool: str, sid: str, wname: str, cwd: str, inner_cmd: str) -> str:

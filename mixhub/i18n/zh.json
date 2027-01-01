@@ -171,6 +171,7 @@
  "web.refused.no_box": "没看到它的输入框，请看一下终端视图。",
  "web.refused.gone": "它的窗口刚刚关掉了。",
  "web.refused.changed": "画面刚变了，看清楚再点。",
+ "web.refused.not_entered": "字已经打进它的输入框，但没有发出去，请看一下终端视图。",
  "web.refused.asleep": "会话在休眠。",
  "web.reconnecting": "重新连接中…",
  "web.show_all": "展开"

@@ -119,6 +119,16 @@ def _window_by_tty(d: "Deps", procs: list) -> str | None:
     return None
 
 
+def _give_back_name(d: "Deps", hub, sid: str, win: str) -> bool:
+    """A window still named after `sid` whose agent went on to another session (`/clear`) gets that session's name, so
+    what is meant for `sid` can't land there. False when the window is nobody else's."""
+    from mixhub.tmux.commands import hubpool_win_name
+    for other in hub.discover().values():
+        if str(other.get("id")) != sid and other.get("processes") and _window_by_tty(d, other["processes"]) == win:
+            return d.tmux(["rename-window", "-t", f"{d.pool_session}:{win}", hubpool_win_name(other)]).returncode == 0
+    return False
+
+
 def _fail(error: str, **extra) -> dict:
     return {"ok": False, "window": None, "state": None, "error": error, **extra}
 
@@ -139,6 +149,8 @@ def open_session(sid: str, d: Deps) -> dict:
         return _fail(f"not found: {sid}")
     sid_full = s["id"]
     win = d.find_window(sid_full)
+    if win and not s.get("processes") and _give_back_name(d, hub, sid_full, win):
+        win = None
     if win:
         return {"ok": True, "window": win, "state": "already_live", "error": None}
     from mixhub.tmux.pool import _moved_elsewhere
@@ -319,7 +331,7 @@ def new_session(tool: str, cwd: str | None, d: Deps) -> dict:
     except Exception:
         pass
     from mixhub.tmux import commands as _commands
-    suffix = f"new-{int(time.time()) % 100000}"
+    suffix = _commands.new_session_id()
     wname = f"w-{tool}-{suffix}"
     cmd = _commands._build_hubpool_cli_wrapper_cmd(tool, suffix, wname, cwd, _launch_inner(tool))
     try:

@@ -10,7 +10,7 @@ from mixhub.core.jsonfile import update_json
 from mixhub.tmux.commands import hubpool_win_name
 from mixhub.tui import diag as _diag
 from mixhub.tui import paths as _paths
-from mixhub.tui.composer import composer_text
+from mixhub.tui.composer import read_box
 
 def load_unsent_drafts(path: str | None = None) -> dict[str, str]:
     target = path or _paths.UNSENT_DRAFTS_PATH
@@ -42,6 +42,12 @@ def save_unsent_draft(session_id: str, text: str, path: str | None = None) -> No
         pass
 
 
+def forget_unsent_draft(session_id: str, text: str, path: str | None = None) -> None:
+    """Forget the draft once `text` is back in its box, unless another window saved a newer one meanwhile."""
+    if load_unsent_drafts(path).get(str(session_id)) == text:
+        save_unsent_draft(session_id, "", path)
+
+
 def pop_unsent_draft(session_id: str, path: str | None = None) -> str:
     draft = load_unsent_drafts(path).get(str(session_id), "") if session_id else ""
     if draft:
@@ -53,9 +59,10 @@ clear_unsent_draft = pop_unsent_draft
 
 
 def unsent_text(pane_text: str, last_sent_prompt: str = "") -> str | None:
-    """`composer_text`, with a box that still shows the prompt just sent read as empty."""
-    text = composer_text(pane_text)
-    return "" if text and last_sent_prompt and text == last_sent_prompt.strip() else text
+    """`composer_text`, but when no box is framed on screen, the conversation's copy of the prompt just sent is not a
+    draft. In a frame the same words are: recalled with Up, not sent again yet."""
+    text, framed = read_box(pane_text)
+    return "" if text and not framed and last_sent_prompt and text == last_sent_prompt.strip() else text
 
 
 def capture_and_save_hubpool_draft(session: dict | None, path: str | None = None) -> str:

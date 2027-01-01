@@ -67,20 +67,43 @@ class LifecycleMixin:
         blockers = self.sleep_blockers(session, proc_table=table)
         if blockers:
             return "busy: " + ", ".join(blockers[:3])
-        if self._typed_not_sent(session):
+        typed = self._typed_not_sent(session)
+        if typed is None:
+            return "its prompt can't be read"
+        if typed:
             return "unsent text in its prompt"
         return None
 
-    def _typed_not_sent(self, session) -> str:
-        """What stands typed but not sent in the session's prompt: stopping the CLI would lose it. `""` if none, or if
-        the prompt can't be read."""
+    def _typed_not_sent(self, session) -> str | None:
+        """What stands typed but not sent in the session's prompt: stopping the CLI would lose it. `""` if none, `None`
+        if the prompt can't be read."""
         if "processes" in self.__dict__:  # processes stubbed out (tests): no window to look at
             return ""
         from mixhub.hub import cli_restart
+
+        panes = cli_restart.panes_by_tty(session.get("processes") or [], subprocess.run)
+        if not panes:
+            return None
+        for _, pane, dead in panes:
+            text = "" if dead else cli_restart.unsent_text(pane, session, subprocess.run)
+            if text != "":
+                return text
+        return ""
+
+    def _windows_of(self, session, processes) -> list[str]:
+        """tmux targets of the windows to close with the session: those its processes run in. Without a process, the one
+        named after it, unless another session runs there now (`/clear` starts a new one under the old name)."""
+        from mixhub.hub import cli_restart
         from mixhub.tmux.commands import hubpool_win_name
 
-        pane = cli_restart.cli_pane(hubpool_win_name(session))
-        return (cli_restart.unsent_text(pane[0], session) or "") if pane and not pane[1] else ""
+        name = hubpool_win_name(session)
+        found = [w for w, _, _ in cli_restart.panes_by_tty(processes, subprocess.run)]
+        if processes:
+            return [f"pool:{w}" for w in dict.fromkeys(found)] or [f"pool:{name}"]
+        out = cli_restart._tmux(["list-panes", "-s", "-t", "pool", "-F", "#{window_id}\t#{window_name}"], subprocess.run)
+        named = {r.split("\t")[0] for r in out.splitlines() if r.partition("\t")[2] == name}
+        taken = {w for w, _, _ in cli_restart.panes_by_tty(self.processes(), subprocess.run)} if named else set()
+        return [f"pool:{w}" for w in sorted(named - taken)]
 
     def hibernate(self, session, processes, dry, keep_working_set=False):
         plan_procs = []
@@ -132,15 +155,14 @@ class LifecycleMixin:
 
         # 3. Close the tmux window; a failure other than "already gone" aborts before anything is recorded.
         if "processes" not in self.__dict__:
-            win_name = f"w-{session['tool']}-{session['id'][:12]}"
-            try:
-                r = subprocess.run(["tmux", "-L", "hubpool", "kill-window", "-t", f"pool:{win_name}"],
-                                   capture_output=True, text=True)
-            except (OSError, subprocess.SubprocessError):
-                return fail("kill_window_failed")
-            err = str(getattr(r, "stderr", "") or "").lower()
-            if getattr(r, "returncode", 0) != 0 and not any(m in err for m in ("can't find", "no server running", "no such file")):
-                return fail("kill_window_failed")
+            for target in self._windows_of(session, processes):
+                try:
+                    r = subprocess.run(["tmux", "-L", "hubpool", "kill-window", "-t", target], capture_output=True, text=True)
+                except (OSError, subprocess.SubprocessError):
+                    return fail("kill_window_failed")
+                err = str(getattr(r, "stderr", "") or "").lower()
+                if getattr(r, "returncode", 0) != 0 and not any(m in err for m in ("can't find", "no server running", "no such file")):
+                    return fail("kill_window_failed")
 
         # 4. Stop the processes, then confirm they are gone.
         # `safe_kill_process` is False for a refused signal, an exited process and an error alike, so its result says
@@ -202,9 +224,9 @@ class LifecycleMixin:
         if not dry_run:
             self.save(f"{tool}:{sid}", {"cwd": s.get("cwd") or self.home, "hibernatedAt": time.time(), "hibernatedByHub": False})
             if "processes" not in self.__dict__:
-                win_name = f"w-{tool}-{sid[:12]}"
-                subprocess.run(["tmux", "-L", "hubpool", "kill-window", "-t", f"pool:{win_name}"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                for target in self._windows_of({**s, "tool": tool, "id": sid}, []):
+                    subprocess.run(["tmux", "-L", "hubpool", "kill-window", "-t", target],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.scanned = 0
         return {"ok": True, "dry_run": dry_run, "saved": not dry_run, "removedFromWorkingSet": True}
 

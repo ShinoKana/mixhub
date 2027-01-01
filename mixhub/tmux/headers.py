@@ -68,6 +68,23 @@ def _install_hubpool_header_hooks(env: dict | None = None, hdr_rows: int = HUB_H
             pass
 
 
+def set_window_header(wname: str, tool: str, sid: str, socket: str = "hubpool") -> None:
+    """Point the window's `--header` pane at another session. Only that pane is ever respawned: in a window that lost its
+    header, the top pane is the agent itself."""
+    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
+    try:
+        out = subprocess.run(["tmux", "-L", socket, "list-panes", "-t", f"pool:{wname}", "-F", "#{pane_id}|#{pane_start_command}"],
+                             capture_output=True, text=True, env=env).stdout
+        for line in (out if isinstance(out, str) else "").splitlines():
+            pane, _, start = line.partition("|")
+            if "--header" in start and "--on-exit" not in start:
+                subprocess.run(["tmux", "-L", socket, "respawn-pane", "-k", "-t", pane, _commands._header_cmd(str(tool), str(sid))],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+                return
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def ensure_hubpool_window_header(wname: str, tool: str, sid: str, env: dict | None = None) -> None:
     """
     Attach a 2-row MixHub `--header <tool> <id>` top pane above a native CLI window `pool:{wname}`

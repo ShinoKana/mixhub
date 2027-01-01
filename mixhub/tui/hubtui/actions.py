@@ -14,7 +14,7 @@ from mixhub.tmux import headers as _headers
 from mixhub.tmux import outer as _outer
 from mixhub.tmux import pool as _pool
 from mixhub.tmux import workspace as _workspace
-from mixhub.tmux.commands import _DEEPSEEK_ENV_SOURCE, _deepseek_window_env_args
+from mixhub.tmux.commands import _DEEPSEEK_ENV_SOURCE, _deepseek_window_env_args, new_session_id
 from mixhub.tmux.headers import _install_hubpool_header_hooks
 from mixhub.tmux.new_sessions import _NEW_HUBPOOL_SESSIONS, _make_new_hubpool_session_dict
 from mixhub.tmux.outer import current_outer_session_name, current_pool_session_name
@@ -161,7 +161,7 @@ class SessionActionsMixin:
                 "opencode": "opencode",
             }
             inner_cmd = f'export PATH="$HOME/.local/bin:$PATH"; {cmd_map[target]}'
-        suffix = f"new-{int(time.time()) % 100000}"
+        suffix = new_session_id()
         new_wname = f"w-{target}-{suffix}"
         launch_cmd = _commands._build_hubpool_cli_wrapper_cmd(target, suffix, new_wname, cwd, inner_cmd)
         self._show_new_hubpool_window(target, suffix, new_wname, cwd, launch_cmd)

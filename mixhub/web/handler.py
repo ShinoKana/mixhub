@@ -201,7 +201,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not match or (match[3] in ("send", "key") and not self.control()):
                 raise KeyError("Not found")
             if match[3] in ("send", "key"):
-                session = self.server.hub.get(match[1], urllib.parse.unquote(match[2]))
+                extra = set(body) - ({"text", "id"} if match[3] == "send" else {"key", "menu"})
+                if extra:  # an option taken for granted but ignored (an old client's `dry_run`) would type for real
+                    raise ValueError("Unknown field: " + ", ".join(sorted(extra)))
+                session = self.server.hub.get(match[1], urllib.parse.unquote(match[2]), force=True)
                 if match[3] == "send":
                     return self.send_json(self.control().send(session, body.get("text"), body.get("id", "")))
                 return self.send_json(self.control().press(session, body.get("key"), body.get("menu", "")))

@@ -391,3 +391,22 @@ def test_seen_from_peer_only_through_an_attach_from_there(tmp_path, monkeypatch)
     assert R.seen_from_peer("%5", run=run_with(here)) is False and marker.exists()  # the attach may still be starting
     os.utime(marker, (1, 1))
     assert R.seen_from_peer("%5", run=run_with(here)) is False and not marker.exists() and R.peer_view() is None
+
+
+def test_open_gives_a_window_taken_over_by_clear_back_its_name_and_opens_the_session_asked_for():
+    # Claude A did `/clear` and is B now; the window still says A, so a message for A went to B.
+    other = "22222222-aaaa-bbbb-cccc-222222222222"
+    r = Rec(windows=[WIN])
+    d = r.deps([sess(), sess(other, isLive=True, processes=[{"resident": True, "tty": "ttys007"}])])
+    base = d.tmux
+
+    def run(args, **k):
+        if args[0] == "list-panes":
+            return subprocess.CompletedProcess(args, 0, "/dev/ttys007\t%s\n" % r.windows[0], "")
+        if args[0] == "rename-window":
+            r.windows[0] = args[-1]
+        return base(args, **k)
+    d.tmux = run
+    out = R.open_session(SID, d)
+    assert r.windows[0] == "w-claude-22222222-aaa"
+    assert out["state"] == "resumed" and r.activated

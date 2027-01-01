@@ -16,7 +16,7 @@ from mixhub.tmux import headers as _headers
 from mixhub.tmux import outer as _outer
 from mixhub.tmux import pool as _pool
 from mixhub.tmux import workspace as _workspace
-from mixhub.tmux.commands import _DEEPSEEK_ENV_SOURCE, _deepseek_window_env_args
+from mixhub.tmux.commands import _DEEPSEEK_ENV_SOURCE, _deepseek_window_env_args, new_session_id
 from mixhub.tmux.new_sessions import _NEW_HUBPOOL_SESSIONS, _make_new_hubpool_session_dict
 from mixhub.tmux.outer import current_outer_session_name, current_pool_session_name
 from mixhub.tui import diag as _diag
@@ -38,7 +38,7 @@ from mixhub.tui.core.style import (
     P_USER_BOX,
     P_WHITE,
 )
-from mixhub.tui.drafts import load_unsent_drafts, pop_unsent_draft, save_unsent_draft
+from mixhub.tui.drafts import load_unsent_drafts, save_unsent_draft
 from mixhub.tui.widgets.header_bar import RELAY_STATES
 
 
@@ -180,9 +180,15 @@ class RelayMixin:
             self.status_msg = ""
             self._dirty = True
             return
-        pop_unsent_draft(s["id"], path=self.unsent_drafts_path)
+        self._deliver_message(s, msg)
+
+    def _deliver_message(self, s: dict, msg: str) -> None:
+        save_unsent_draft(s["id"], msg, path=self.unsent_drafts_path)  # kept until it is known to be sent
         try:
             res = self.hub.action(s["tool"], s["id"], "send", {"text": msg})
+            if not res.get("ok"):
+                raise RuntimeError(res.get("message") or res.get("error") or "not delivered")
+            save_unsent_draft(s["id"], "", path=self.unsent_drafts_path)
             self.refresh_data(force=True)
             self.loaded_key = None
             self.msg_scroll = 999999
@@ -293,7 +299,7 @@ class RelayMixin:
         carries `hubpoolWindow`, so a `--sidebar` in another process (relay fired from `--header` / `--reader`)
         adopts and highlights the same row; `refresh_data` later promotes it to the real session.
         """
-        relay_sid = f"new-{int(time.time()) % 100000}"
+        relay_sid = new_session_id()
         relay_s = _make_new_hubpool_session_dict(to_tool, relay_sid, wname, cwd=cwd, created_ts=time.time())
         relay_s["title"] = res.get("relay_title") or relay_s["title"]
         self._mark_session_seen(relay_s)

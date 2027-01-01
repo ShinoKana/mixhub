@@ -46,7 +46,7 @@ const session = (id, extra = {}) => ({id, tool: 'claude', title: 'Title ' + id, 
   pinned: false, section: 'active', state: 'seen', ...extra});
 
 // `sessions()` and `messages()` are read on every request, so a test can change what the server says.
-async function page({sessions = () => [], messages = () => [], detail = {}, conversation = {}, listing = {}, quota = [], language = 'en', languages, storage = {}, phone = false, hash = '', post, screen = {live: false}} = {}) {
+async function page({sessions = () => [], messages = () => [], detail = {}, conversation = {}, listing = {}, quota = [], language = 'en', languages, storage = {}, phone = false, touch = phone, hash = '', post, screen = {live: false}} = {}) {
   const els = {}, requests = [], copied = [], intervals = [], store = new Map(Object.entries(storage)), entries = [{state: null, hash}];
   const el = id => (els[id] ||= new El());
   const documentElement = new El('html'), docListeners = new El(), win = new El();
@@ -73,7 +73,7 @@ async function page({sessions = () => [], messages = () => [], detail = {}, conv
     return {ok: true, status: 200, json: async () => reply};
   };
   const context = {document, location, history, fetch, localStorage: {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)},
-    MIXHUB_I18N: {preference: language, default: 'en', strings}, matchMedia: q => ({matches: q.includes('max-width') ? phone : true, addEventListener() {}}),
+    MIXHUB_I18N: {preference: language, default: 'en', strings}, matchMedia: q => ({matches: q.includes('pointer') ? touch : q.includes('max-width') ? phone : true, addEventListener() {}}),
     navigator: {languages, clipboard: {writeText: async text => copied.push(text)}}, addEventListener: (...a) => win.addEventListener(...a),
     setTimeout: (fn, ms) => {if (!ms) fn(); return 1;}, clearTimeout() {}, setInterval: (fn, ms) => intervals.push({fn, ms}), NodeFilter: {SHOW_TEXT: 4}};
   context.crypto = crypto;
@@ -121,6 +121,7 @@ test('Enter that confirms an IME candidate does not save the name', async () => 
   await p.cards()[0].find('card-actions').children[0].fire('click');
   const input = p.cards()[0].find('card-title-input');
   input.value = 'half'; await input.fire('keydown', {key: 'Enter', isComposing: true}); await settle();
+  await input.fire('keydown', {key: 'Enter', keyCode: 229}); await settle();  // Safari's, after composing ended
   assert.deepEqual(p.requests.filter(r => r.startsWith('POST')), []);
 });
 
@@ -401,4 +402,67 @@ test('a keyboard answers the terminal on screen, and only while the box is empty
   assert.equal(sent().length, 3);
   await press('Enter');
   assert.equal(sent().at(-1), 'send:word');
+});
+
+test('keys reach the terminal in the order they were pressed', async () => {
+  const p = await page(writing({sessions: () => [session('a', {state: 'wait_input'})], screen: {live: true, text: '1. Yes', menu: 'm1', choices: []}}));
+  await p.open(0);
+  const real = p.context.fetch, waiting = [], done = [];
+  p.context.fetch = async (url, init) => {
+    if (init?.method !== 'POST') return real(url, init);
+    await new Promise(r => waiting.push(r)); done.push(JSON.parse(init.body).key);
+    return {ok: true, status: 200, json: async () => ({ok: true})};
+  };
+  const [down, enter] = ['↓', '⏎'].map(label => p.el('screen-keys').children.find(b => b.textContent === label));
+  down.fire('click'); enter.fire('click'); await settle();
+  assert.equal(waiting.length, 1, 'the second waits for the first');
+  waiting[0](); await settle(); waiting[1](); await settle();
+  assert.deepEqual(done, ['down', 'enter']);
+});
+
+test('a message whose answer was lost keeps its id across a reload', async () => {
+  const sessions = () => [session('a')];
+  const p = await page(writing({sessions, post: () => {throw new TypeError('offline');}}));
+  await p.open(0);
+  p.el('message-box').value = 'run it'; await p.el('message-box').fire('input');
+  await p.el('message-send').fire('click'); await settle();
+  const q = await page(writing({sessions, storage: Object.fromEntries(p.store)}));
+  await q.open(0); assert.equal(q.el('message-box').value, 'run it');
+  await q.el('message-send').fire('click'); await settle();
+  assert.equal(posts(q)[0], posts(p)[0]);
+  assert.deepEqual([...q.store.keys()].filter(k => /draft|attempt/.test(k)), []);
+});
+
+test('Return is a new line wherever the keyboard is on the screen', async () => {
+  const p = await page(writing({phone: false, touch: true, sessions: () => [session('a')]}));
+  await p.open(0);
+  const box = p.el('message-box'); box.value = 'line one';
+  p.context.innerHeight = 800; p.context.visualViewport = {height: 420};
+  await box.fire('keydown', {key: 'Enter'}); await settle();
+  assert.equal(posts(p).length, 0);
+  p.context.visualViewport = {height: 800};
+  await box.fire('keydown', {key: 'Enter'}); await settle();
+  assert.equal(posts(p).length, 1, 'a real keyboard sends');
+});
+
+test('a reply that came while you were scrolled up is read once you are back at the end', async () => {
+  let updatedAt = 1700000000, text = 'old';
+  const p = await page({sessions: () => [session('a', {updatedAt})], messages: () => [{role: 'assistant', kind: 'message', text}]});
+  await p.open(0);
+  const scroller = p.el('transcript');
+  Object.assign(scroller, {scrollHeight: 2000, clientHeight: 500, scrollTop: 0});
+  updatedAt += 5; text = 'new'; await p.tick();
+  assert.equal(p.run('messages[0].text'), 'old');
+  scroller.scrollTop = 1500; await p.tick();
+  assert.equal(p.run('messages[0].text'), 'new');
+});
+
+test('a stalled screen of one session does not keep the next one blank', async () => {
+  const p = await page(writing({sessions: () => [session('a'), session('b')], screen: {live: true, text: 'hello', menu: '', choices: []}}));
+  await p.open(0);
+  const real = p.context.fetch;
+  p.context.fetch = (url, init) => (url.includes('/a/screen') ? new Promise(() => {}) : real(url, init));
+  await p.el('screen-toggle').fire('click'); await settle();
+  await p.open(1); await p.el('screen-toggle').fire('click'); await settle();
+  assert.equal(p.el('screen').textContent, 'hello');
 });

@@ -9,7 +9,7 @@ import time
 from mixhub.tmux import new_sessions as _new_sessions
 from mixhub.tmux import outer as _outer
 from mixhub.tmux import pool as _pool
-from mixhub.tmux.commands import hubpool_win_name
+from mixhub.tmux.commands import hubpool_win_name, new_session_id
 from mixhub.tmux.home_shell import adopt_home_shell_pane, finished_adopted_windows, home_shell_agent, sync_home_shell
 from mixhub.tmux.onexit import handle_cli_on_exit
 from mixhub.tmux.new_sessions import _NEW_HUBPOOL_SESSIONS, _NEW_WIN_RE, _make_new_hubpool_session_dict
@@ -52,7 +52,7 @@ class SelectionSyncMixin:
         if not found:
             return
         pane, tool, cwd = found
-        suffix = f"new-{int(time.time()) % 100000}"
+        suffix = new_session_id()
         wname = f"w-{tool}-{suffix}"
         if adopt_home_shell_pane(pane, wname, tool, suffix, socket=socket):
             self._show_new_hubpool_window(tool, suffix, wname, cwd, None)

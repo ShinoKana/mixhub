@@ -282,7 +282,7 @@ def main():
                 env_nt = dict(os.environ)
                 env_nt.pop("TMUX", None)
                 w_out = subprocess.run(
-                    ["tmux", "-L", "audpool", "display-message", "-p", "-t", "pool", "#{window_name}"],
+                    ["tmux", "-L", "hubpool", "display-message", "-p", "-t", "pool", "#{window_name}"],
                     capture_output=True, text=True, env=env_nt
                 ).stdout.strip()
                 if w_out.startswith("w-"):

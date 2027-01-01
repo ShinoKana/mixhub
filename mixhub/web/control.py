@@ -51,7 +51,12 @@ def open_window(sid: str) -> dict:
 class Control:
     def __init__(self, tmux=tmux, open_window=open_window, sleep=time.sleep, clock=time.monotonic):
         self.tmux, self.open_window, self.sleep, self.clock = tmux, open_window, sleep, clock
-        self.guard, self.locks, self.done = threading.Lock(), {}, {}
+        self.guard, self.locks, self.done = threading.Lock(), {}, {}  # done: request id -> "pasted" | "sent"
+
+    def lock(self, session: dict) -> threading.Lock:
+        """One writer at a time per session: a key must not land between a message and its Enter."""
+        with self.guard:
+            return self.locks.setdefault(session["id"], threading.Lock())
 
     def live_pane(self, session: dict) -> str:
         """The pool pane on the terminal of the session's own process; "" when it isn't running in the pool."""
@@ -83,13 +88,14 @@ class Control:
     def press(self, session: dict, key, menu) -> dict:
         if key not in KEYS:
             raise ValueError("Unknown key")
-        pane = self.live_pane(session)
-        if not pane:
-            raise Refused("asleep")
-        if self.menu(self.look(pane)[1]) != menu:
-            raise Refused("changed")
-        if self.tmux("send-keys", "-t", pane, KEYS[key]).returncode:
-            raise Refused("gone")
+        with self.lock(session):
+            pane = self.live_pane(session)
+            if not pane:
+                raise Refused("asleep")
+            if self.menu(self.look(pane)[1]) != menu:
+                raise Refused("changed")
+            if self.tmux("send-keys", "-t", pane, KEYS[key]).returncode:
+                raise Refused("gone")
         return {"ok": True}
 
     def send(self, session: dict, text, request_id="") -> dict:
@@ -99,12 +105,12 @@ class Control:
         text = CONTROL_CHARS.sub("", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
         if not text:
             raise ValueError("Empty message")
-        with self.guard:
-            lock = self.locks.setdefault(session["id"], threading.Lock())
-        with lock:
-            if request_id and request_id in self.done:
-                return {"ok": True}
-            self._type(self._ready_pane(session), text, request_id)
+        with self.lock(session):
+            done = self.done.get(request_id) if request_id else None
+            if done == "pasted":  # it stands in the box since the last try: only its Enter is missing
+                self._enter(self.live_pane(session), request_id)
+            elif not done:
+                self._type(self._ready_pane(session), text, request_id)
         return {"ok": True}
 
     def _ready_pane(self, session: dict) -> str:
@@ -141,10 +147,24 @@ class Control:
         # As a bracketed paste, so a newline doesn't submit. Not through a tmux buffer: that would be copied to the clipboard.
         if self.tmux("send-keys", "-t", pane, "-l", "--", f"\x1b[200~{text}\x1b[201~").returncode:
             raise Refused("gone")
-        if request_id:  # from here on a retry would type it twice
-            with self.guard:
-                self.done[request_id] = True
-                while len(self.done) > 200:
-                    self.done.pop(next(iter(self.done)))
+        self._mark(request_id, "pasted")  # from here on a retry would type it twice
         self.sleep(0.4)
-        self.tmux("send-keys", "-t", pane, "Enter")
+        self._enter(pane, request_id)
+
+    def _enter(self, pane, request_id):
+        """Enter for a message already in the box, unless a menu came up meanwhile: there it would be an answer."""
+        try:
+            entered = pane and not self.menu(self.look(pane)[1]) and not self.tmux("send-keys", "-t", pane, "Enter").returncode
+        except Refused:
+            entered = False
+        if not entered:
+            raise Refused("not_entered")
+        self._mark(request_id, "sent")
+
+    def _mark(self, request_id, state):
+        if not request_id:
+            return
+        with self.guard:
+            self.done[request_id] = state
+            while len(self.done) > 200:
+                self.done.pop(next(iter(self.done)))

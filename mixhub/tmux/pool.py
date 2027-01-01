@@ -20,7 +20,7 @@ from mixhub.tmux.outer import current_outer_session_name, current_pool_session_n
 from mixhub.tmux.session_state import _clear_hibernating, _clear_last_exit
 from mixhub.tui import diag as _diag
 from mixhub.tui import selection as _selection
-from mixhub.tui.drafts import pop_unsent_draft
+from mixhub.tui.drafts import forget_unsent_draft, load_unsent_drafts
 from mixhub.tui.widgets.preview_bar import MSG_MOVE_RACE
 
 
@@ -42,9 +42,7 @@ def follow_opencode_tab(session: dict, socket: str = "hubpool") -> str | None:
         return None
     subprocess.run(["tmux", "-L", socket, "rename-window", "-t", f"pool:{old}", new],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
-    subprocess.run(["tmux", "-L", socket, "respawn-pane", "-k", "-t", f"pool:{new}.{{top}}",
-                    _commands._header_cmd("opencode", str(session["id"]))],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    _headers.set_window_header(new, "opencode", str(session["id"]), socket)
     return new
 
 
@@ -362,14 +360,20 @@ def activate_session_in_hubpool(
     inner_cmd = " ".join(shlex.quote(x) for x in cmd_argv)
     shell_cmd = _commands._build_hubpool_cli_wrapper_cmd(s.get("tool", ""), s["id"], wname, cwd, inner_cmd)
     created = subprocess.run(
-        ["tmux", "-L", "hubpool", "new-window", *([] if select else ["-d"]), "-P", "-F", "#{window_id}", "-t", "pool:", "-n", wname, "-c", cwd,
+        # -d: without it every view on `pool` itself would jump to the new window; the one that asked selects it below
+        ["tmux", "-L", "hubpool", "new-window", "-d", "-P", "-F", "#{window_id}", "-t", "pool:", "-n", wname, "-c", cwd,
          shell_cmd],
         capture_output=True,
         text=True,
         env=env,
     )
     new_id = (created.stdout or "").strip()
-    created_ok = created.returncode == 0
+    if created.returncode != 0:  # nothing opened: the view stays where it is and a saved draft stays saved
+        _diag.log_tui_diag("window_not_created", session_id=str(s["id"]), wname=wname, error=str(created.stderr or "")[:200])
+        if app is not None:
+            app.status_msg = "Could not open the session's window"
+            app._dirty = True
+        return False
     _headers.ensure_hubpool_window_header(wname, s["tool"], s["id"], env=env)
     _enforce_hubpool_header_height(f"pool:{wname}")
     if app is not None:
@@ -385,18 +389,20 @@ def activate_session_in_hubpool(
             stderr=subprocess.DEVNULL,
             env=env,
         )
-    if created_ok:
-        _record_hubpool_window(wname, present=True)
-    draft = pop_unsent_draft(s["id"], path=getattr(app, "unsent_drafts_path", None))
+    _record_hubpool_window(wname, present=True)
+    drafts_path = getattr(app, "unsent_drafts_path", None)
+    draft = load_unsent_drafts(drafts_path).get(str(s["id"]), "")
     if draft:
-        _diag.log_tui_diag("draft_restored", session_id=str(s.get("id", "")), wname=wname, chars=len(draft))
-        subprocess.run(
-            ["tmux", "-L", "hubpool", "send-keys", "-t", f"pool:{wname}", "-l", "--",
+        typed = subprocess.run(
+            ["tmux", "-L", "hubpool", "send-keys", "-t", f"pool:{new_id or wname}", "-l", "--",
              draft.replace("\n", " ") if s.get("tool") == "agy" else draft],  # \n is Ctrl-J: a new line, not a send
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=env,
         )
+        if typed.returncode == 0:
+            forget_unsent_draft(s["id"], draft, drafts_path)
+            _diag.log_tui_diag("draft_restored", session_id=str(s.get("id", "")), wname=wname, chars=len(draft))
     if app is not None:
         app._active_hubpool_win = wname
         if msg:

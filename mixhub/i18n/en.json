@@ -171,6 +171,7 @@
  "web.refused.no_box": "Its input box is not on screen. Look in the terminal view.",
  "web.refused.gone": "Its window just closed.",
  "web.refused.changed": "The screen changed. Look again before you tap.",
+ "web.refused.not_entered": "It is typed in its input box but not sent. Look in the terminal view.",
  "web.refused.asleep": "The session is asleep.",
  "web.reconnecting": "Reconnecting…",
  "web.show_all": "Show all"

@@ -21,6 +21,24 @@ from mixhub.tui import paths as _paths
 from mixhub.tui import selection as _selection
 
 
+def _own_window(env: dict) -> tuple[str, str] | None:
+    """`(@N, name)` of the window this exit happened in, by its pane: the name the wrapper was started with may since
+    belong to another window (an OpenCode tab renames its window, and the first session is opened again elsewhere)."""
+    pane = os.environ.get("TMUX_PANE", "").strip()
+    if not pane:
+        return None
+    try:
+        out = subprocess.run(["tmux", "-L", "hubpool", "list-panes", "-a", "-F", "#{pane_id}|#{window_id}|#{window_name}"],
+                             capture_output=True, text=True, env=env, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in (out if isinstance(out, str) else "").splitlines():
+        parts = line.split("|", 2)
+        if len(parts) == 3 and parts[0] == pane:
+            return parts[1], parts[2]
+    return None
+
+
 # A window whose agent is gone without having reported its exit (killed, crashed): not the user leaving the session
 EXIT_UNKNOWN = 1
 
@@ -75,6 +93,10 @@ def handle_cli_on_exit(tool: str, sid: str, wname: str, rc: int = 0, working_set
                                 break
             except Exception:
                 pass
+    own = _own_window(env) if eff_wname else None
+    target = eff_wname
+    if own:
+        target, eff_wname = own
     # A list, not a generator: consume the markers of both ids, not just the first.
     if any([_consume_hibernating(check_id) for check_id in dict.fromkeys(x for x in (sid, eff_sid) if x)]):
         return 0
@@ -146,7 +168,7 @@ def handle_cli_on_exit(tool: str, sid: str, wname: str, rc: int = 0, working_set
             for view in viewers:
                 cmd += ["select-window", "-t", f"{view}:reader", ";"]
             subprocess.run(
-                cmd + ["kill-window", "-t", f"pool:{eff_wname}"],
+                cmd + ["kill-window", "-t", f"pool:{target}"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=env,
@@ -154,7 +176,7 @@ def handle_cli_on_exit(tool: str, sid: str, wname: str, rc: int = 0, working_set
             )
         else:
             subprocess.run(
-                ["tmux", "-L", "hubpool", "kill-window", "-t", f"pool:{eff_wname}"],
+                ["tmux", "-L", "hubpool", "kill-window", "-t", f"pool:{target}"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=env,

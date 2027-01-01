@@ -171,6 +171,7 @@
  "web.refused.no_box": "入力欄が見えません。ターミナル表示を確認してください。",
  "web.refused.gone": "ウィンドウが閉じました。",
  "web.refused.changed": "画面が変わりました。確認してから押してください。",
+ "web.refused.not_entered": "入力欄に入りましたが、送信されていません。ターミナル表示を確認してください。",
  "web.refused.asleep": "セッションは休止中です。",
  "web.reconnecting": "再接続中…",
  "web.show_all": "すべて表示"
